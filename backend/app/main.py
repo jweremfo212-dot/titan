@@ -78,7 +78,7 @@ async def get_time():
     return {"utc": datetime.now(timezone.utc).isoformat()}
 
 
-def provider_order(requested: str) -> list[str]:
+def provider_order(requested: str, messages: list[ChatMessage]) -> list[str]:
     available = {
         "gemini": bool(settings.gemini_api_key.strip()),
         "deepseek": bool(settings.deepseek_api_key.strip()),
@@ -91,15 +91,19 @@ def provider_order(requested: str) -> list[str]:
                 detail=f"{requested.title()} is not configured yet. Add its API key in the backend environment.",
             )
         order = [requested]
-        if requested != "gemini" and available["gemini"]:
-            order.append("gemini")
-        if requested != "deepseek" and available["deepseek"]:
-            order.append("deepseek")
-        if requested != "qwen" and available["qwen"]:
-            order.append("qwen")
+        order.extend(name for name in ("gemini", "deepseek", "qwen") if name != requested and available[name])
         return order
-    # Fast default first; automatically fail over to other configured providers.
-    return [name for name in ("gemini", "deepseek", "qwen") if available[name]]
+
+    prompt = next((item.content.lower() for item in reversed(messages) if item.role == "user"), "")
+    complex_terms = ("prove", "derive", "reason", "analyze", "analyse", "debug", "algorithm", "architecture", "optimize", "optimise", "research", "compare")
+    coding_terms = ("code", "python", "javascript", "typescript", "program", "function", "api", "software", "implement", "repository")
+    if any(term in prompt for term in coding_terms) and available["qwen"]:
+        preferred = "qwen"
+    elif (len(prompt) > 700 or any(term in prompt for term in complex_terms)) and available["deepseek"]:
+        preferred = "deepseek"
+    else:
+        preferred = "gemini" if available["gemini"] else ("deepseek" if available["deepseek"] else "qwen")
+    return [preferred] + [name for name in ("gemini", "deepseek", "qwen") if name != preferred and available[name]]
 
 
 async def call_gemini(client: httpx.AsyncClient, system_text: str, messages: list[dict]) -> tuple[str, str]:
@@ -212,7 +216,7 @@ async def call_compatible(
 
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat(payload: ChatRequest):
-    order = provider_order(payload.provider)
+    order = provider_order(payload.provider, payload.messages)
     contents = [{"role": item.role, "content": item.content} for item in payload.messages]
     system_text = (
         "You are Titan, a capable personal AI assistant. Be accurate, clear, and transparent "
