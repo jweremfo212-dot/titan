@@ -1,11 +1,7 @@
 """A deterministic byte-level BPE tokenizer for AETHER 0.5.
 
-The initial vocabulary contains all 256 byte values. Training repeatedly merges
-the most frequent adjacent token pair, making the tokenizer lossless for UTF-8
-text while allowing common byte sequences to become single tokens.
-
-NumPy accelerates pair counting and non-overlapping replacement while
-preserving the original implementation's merge-selection semantics.
+Training uses Numba-compiled pair counting and greedy replacement. The merge
+selection and replacement rules match the original Python implementation.
 """
 
 from __future__ import annotations
@@ -13,6 +9,63 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from numba import njit, types
+from numba.typed import Dict
+
+
+@njit
+def _merge_once(
+    sequence: np.ndarray, vocab_size: int, min_frequency: int
+) -> tuple[np.ndarray, int, int, bool]:
+    """Count pairs, select the deterministic winner, and greedily replace it."""
+    counts = Dict.empty(
+        key_type=types.int64,
+        value_type=types.int64,
+    )
+
+    for index in range(sequence.size - 1):
+        key = sequence[index] * vocab_size + sequence[index + 1]
+        if key in counts:
+            counts[key] += 1
+        else:
+            counts[key] = 1
+
+    best_key = -1
+    best_count = 0
+    for key, count in counts.items():
+        if count > best_count or (
+            count == best_count and (best_key == -1 or key < best_key)
+        ):
+            best_key = key
+            best_count = count
+
+    if best_count < min_frequency:
+        return sequence, -1, -1, False
+
+    left = best_key // vocab_size
+    right = best_key % vocab_size
+    new_id = vocab_size
+
+    output = np.empty(sequence.size, dtype=np.int64)
+    read_index = 0
+    write_index = 0
+
+    # This scan deliberately uses the original greedy, left-to-right rule.
+    # It also handles overlapping (x, x) pairs correctly.
+    while read_index < sequence.size:
+        if (
+            read_index + 1 < sequence.size
+            and sequence[read_index] == left
+            and sequence[read_index + 1] == right
+        ):
+            output[write_index] = new_id
+            read_index += 2
+        else:
+            output[write_index] = sequence[read_index]
+            read_index += 1
+        write_index += 1
+
+    return output[:write_index], left, right, True
 
 
 @dataclass
@@ -57,46 +110,14 @@ class BPETokenizer:
             if sequence.size < 2:
                 break
 
-            # Unique keys are returned in sorted order. Encoding a pair as
-            # left * vocab_size + right therefore preserves the original
-            # tie-break: highest frequency, then smallest left, then right.
-            vocab_size = len(token_bytes)
-            pair_keys = sequence[:-1] * vocab_size + sequence[1:]
-            unique_keys, counts = np.unique(pair_keys, return_counts=True)
-
-            highest_frequency = int(counts.max())
-            if highest_frequency < min_frequency:
+            sequence, left, right, changed = _merge_once(
+                sequence, len(token_bytes), min_frequency
+            )
+            if not changed:
                 break
 
-            best_key = int(unique_keys[np.flatnonzero(counts == highest_frequency)[0]])
-            left, right = divmod(best_key, vocab_size)
-
-            # Find every occurrence of the selected pair. For left != right,
-            # occurrences cannot overlap. For (x, x), choose the first match
-            # in each contiguous run and then every other match, reproducing
-            # the original greedy left-to-right non-overlapping replacement.
-            matches = np.flatnonzero(
-                (sequence[:-1] == left) & (sequence[1:] == right)
-            )
-
-            if left == right and matches.size > 1:
-                run_starts = np.empty(matches.size, dtype=bool)
-                run_starts[0] = True
-                run_starts[1:] = np.diff(matches) > 1
-                run_start_positions = np.maximum.accumulate(
-                    np.where(run_starts, matches, 0)
-                )
-                matches = matches[
-                    (matches - run_start_positions) % 2 == 0
-                ]
-
-            new_id = len(token_bytes)
-            replaced = sequence.copy()
-            replaced[matches] = new_id
-            keep = np.ones(sequence.size, dtype=bool)
-            keep[matches + 1] = False
-            sequence = replaced[keep]
-
+            left = int(left)
+            right = int(right)
             token_bytes.append(token_bytes[left] + token_bytes[right])
             merges.append((left, right))
 
