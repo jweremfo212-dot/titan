@@ -90,9 +90,8 @@ def provider_order(requested: str, messages: list[ChatMessage]) -> list[str]:
                 status_code=503,
                 detail=f"{requested.title()} is not configured yet. Add its API key in the backend environment.",
             )
-        order = [requested]
-        order.extend(name for name in ("gemini", "deepseek", "qwen") if name != requested and available[name])
-        return order
+        # Explicit provider selection must be strict: never silently answer with another model.
+        return [requested]
 
     prompt = next((item.content.lower() for item in reversed(messages) if item.role == "user"), "")
     complex_terms = ("prove", "derive", "reason", "analyze", "analyse", "debug", "algorithm", "architecture", "optimize", "optimise", "research", "compare")
