@@ -87,14 +87,23 @@ def main() -> None:
         raise SystemExit("Dataset is empty.")
 
     if args.tokenizer == "bpe":
+        # Fit tokenizer merges on the training portion only; validation text must
+        # not influence the learned vocabulary.
+        train_char_end = int(len(text) * (1.0 - args.val_fraction))
         tokenizer = BPETokenizer.train(
-            text, num_merges=args.bpe_merges, min_frequency=args.bpe_min_frequency
+            text[:train_char_end],
+            num_merges=args.bpe_merges,
+            min_frequency=args.bpe_min_frequency,
         )
+        encoded = torch.tensor(tokenizer.encode(text), dtype=torch.long)
+        split_index = len(tokenizer.encode(text[:train_char_end]))
     else:
+        # Keep the original AETHER 0.1 character-tokenizer behaviour for
+        # reproducibility of the first experiment.
         tokenizer = CharacterTokenizer.from_text(text)
+        encoded = torch.tensor(tokenizer.encode(text), dtype=torch.long)
+        split_index = int(len(encoded) * (1.0 - args.val_fraction))
 
-    encoded = torch.tensor(tokenizer.encode(text), dtype=torch.long)
-    split_index = int(len(encoded) * (1.0 - args.val_fraction))
     train_data, val_data = encoded[:split_index], encoded[split_index:]
     if len(train_data) <= args.block_size + 1 or len(val_data) <= args.block_size + 1:
         raise SystemExit(
