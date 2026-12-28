@@ -94,3 +94,8 @@ Experiment notes are stored in `model/experiments/`.
 - `AETHER_0.2_BASELINE_PROTOCOL.md` defines the controlled 1,000-step baseline. This is a protocol, not a claim that the run has already happened.
 
 Preserve checkpoints separately from source code. Before reusing an output path, copy or rename any checkpoint that must be retained. Colab runtime storage is temporary; verify a Drive or local backup rather than assuming a saved runtime checkpoint is persistent.
+
+
+## Multi-book dataset experiment
+
+A reproducible Project Gutenberg corpus builder is available at `data/prepare_corpus.py`. It creates separate training and held-out validation files. The training script accepts `--val-data` and fits BPE only on the training corpus. See `experiments/AETHER_0.2_MULTIBOOK_DATASET_PROTOCOL.md` for the controlled experiment settings and limitations.
