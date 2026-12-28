@@ -27,7 +27,7 @@ class CausalSelfAttention(nn.Module):
         k = k.view(batch_size, sequence_length, self.n_head, self.head_dim).transpose(1, 2)
         v = v.view(batch_size, sequence_length, self.n_head, self.head_dim).transpose(1, 2)
 
-        # is_causal=True prevents a position from attending to future tokens.
+        # A position can attend to itself and earlier positions, never future positions.
         attended = F.scaled_dot_product_attention(
             q,
             k,
@@ -79,9 +79,9 @@ class AetherLanguageModel(nn.Module):
         self.final_norm = nn.LayerNorm(config.n_embd)
         self.language_head = nn.Linear(config.n_embd, config.vocab_size, bias=False)
 
-        # Weight tying reduces parameters and shares token input/output representations.
-        self.language_head.weight = self.token_embedding.weight
         self.apply(self._initialise_weights)
+        # Tie after initialisation so the shared matrix is initialised exactly once.
+        self.language_head.weight = self.token_embedding.weight
 
     @staticmethod
     def _initialise_weights(module: nn.Module) -> None:
@@ -95,11 +95,17 @@ class AetherLanguageModel(nn.Module):
     def forward(
         self, token_ids: torch.Tensor, targets: torch.Tensor | None = None
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        if token_ids.ndim != 2:
+            raise ValueError("token_ids must have shape (batch_size, sequence_length)")
         batch_size, sequence_length = token_ids.shape
+        if batch_size < 1 or sequence_length < 1:
+            raise ValueError("token_ids must contain at least one sequence and one token")
         if sequence_length > self.config.block_size:
             raise ValueError(
                 f"Sequence length {sequence_length} exceeds block size {self.config.block_size}"
             )
+        if targets is not None and targets.shape != token_ids.shape:
+            raise ValueError("targets must have the same shape as token_ids")
 
         positions = torch.arange(sequence_length, device=token_ids.device)
         x = self.token_embedding(token_ids) + self.position_embedding(positions)
@@ -119,6 +125,8 @@ class AetherLanguageModel(nn.Module):
         temperature: float = 1.0,
         top_k: int | None = None,
     ) -> torch.Tensor:
+        if token_ids.ndim != 2 or token_ids.shape[0] < 1 or token_ids.shape[1] < 1:
+            raise ValueError("token_ids must be a non-empty 2D tensor")
         if temperature <= 0:
             raise ValueError("temperature must be greater than zero")
         if max_new_tokens < 0:
