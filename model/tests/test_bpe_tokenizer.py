@@ -39,3 +39,11 @@ def test_bpe_rejects_empty_training_text() -> None:
 def test_bpe_rejects_invalid_merge_count() -> None:
     with pytest.raises(ValueError, match="num_merges"):
         BPETokenizer.train("hello", num_merges=-1)
+
+
+def test_bpe_decode_rejects_negative_and_out_of_range_ids() -> None:
+    tokenizer = BPETokenizer.train("abababab", num_merges=4)
+    with pytest.raises(ValueError, match="Invalid token ID"):
+        tokenizer.decode([-1])
+    with pytest.raises(ValueError, match="Invalid token ID"):
+        tokenizer.decode([tokenizer.vocab_size])
