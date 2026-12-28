@@ -1,3 +1,5 @@
+import asyncio
+import random
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -16,7 +18,7 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
-app = FastAPI(title="Titan API", version="0.2.0")
+app = FastAPI(title="Titan API", version="0.3.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_origin],
@@ -82,36 +84,80 @@ async def chat(payload: ChatRequest):
         "contents": contents,
     }
 
-    try:
-        async with httpx.AsyncClient(timeout=60) as client:
-            response = await client.post(
-                url,
-                headers={
-                    "x-goog-api-key": settings.gemini_api_key,
-                    "Content-Type": "application/json",
-                },
-                json=request_body,
-            )
-            response.raise_for_status()
-            data = response.json()
-            parts = data["candidates"][0]["content"]["parts"]
-            reply = "".join(part.get("text", "") for part in parts)
-            if not reply:
-                raise ValueError("Gemini returned no text")
-            return ChatResponse(reply=reply, model=settings.gemini_model)
-    except httpx.HTTPStatusError as exc:
-        # Preserve Google's diagnostic message so provider errors can be identified.
-        try:
-            provider_error = exc.response.json().get("error", {}).get("message", "")
-        except (ValueError, AttributeError):
-            provider_error = ""
-        diagnostic = f" Gemini says: {provider_error}" if provider_error else ""
-        raise HTTPException(
-            status_code=502,
-            detail=f"Gemini API returned HTTP {exc.response.status_code}.{diagnostic}",
-        ) from exc
-    except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
-        raise HTTPException(
-            status_code=502,
-            detail="Could not get a valid response from Gemini.",
-        ) from exc
+    # Four total attempts. Retry only transient HTTP statuses and network errors.
+    retryable_statuses = {408, 429, 500, 502, 503, 504}
+    delays = (1.0, 2.0, 4.0)
+    last_error_detail = "The Gemini service did not provide a usable response."
+
+    async with httpx.AsyncClient(timeout=45) as client:
+        for attempt in range(4):
+            try:
+                response = await client.post(
+                    url,
+                    headers={
+                        "x-goog-api-key": settings.gemini_api_key,
+                        "Content-Type": "application/json",
+                    },
+                    json=request_body,
+                )
+
+                if response.status_code in retryable_statuses:
+                    try:
+                        provider_error = response.json().get("error", {}).get("message", "")
+                    except (ValueError, AttributeError):
+                        provider_error = ""
+                    last_error_detail = (
+                        f"Gemini API returned HTTP {response.status_code}."
+                        + (f" Gemini says: {provider_error}" if provider_error else "")
+                    )
+                    if attempt < 3:
+                        delay = delays[attempt] + random.uniform(0, 0.5)
+                        print(
+                            f"Gemini transient HTTP {response.status_code}; "
+                            f"retry {attempt + 1}/3 in {delay:.2f}s"
+                        )
+                        await asyncio.sleep(delay)
+                        continue
+                    break
+
+                response.raise_for_status()
+                data = response.json()
+                parts = data["candidates"][0]["content"]["parts"]
+                reply = "".join(part.get("text", "") for part in parts)
+                if not reply:
+                    raise ValueError("Gemini returned no text")
+                return ChatResponse(reply=reply, model=settings.gemini_model)
+
+            except httpx.HTTPStatusError as exc:
+                try:
+                    provider_error = exc.response.json().get("error", {}).get("message", "")
+                except (ValueError, AttributeError):
+                    provider_error = ""
+                detail = (
+                    f"Gemini API returned HTTP {exc.response.status_code}."
+                    + (f" Gemini says: {provider_error}" if provider_error else "")
+                )
+                raise HTTPException(status_code=502, detail=detail) from exc
+
+            except httpx.RequestError as exc:
+                last_error_detail = f"Could not connect to Gemini: {type(exc).__name__}."
+                if attempt < 3:
+                    delay = delays[attempt] + random.uniform(0, 0.5)
+                    print(
+                        f"Gemini network error ({type(exc).__name__}); "
+                        f"retry {attempt + 1}/3 in {delay:.2f}s"
+                    )
+                    await asyncio.sleep(delay)
+                    continue
+                break
+
+            except (KeyError, IndexError, ValueError) as exc:
+                raise HTTPException(
+                    status_code=502,
+                    detail="Gemini returned an unexpected or empty response.",
+                ) from exc
+
+    raise HTTPException(
+        status_code=502,
+        detail=f"Gemini request failed after 4 attempts. {last_error_detail}",
+    )
