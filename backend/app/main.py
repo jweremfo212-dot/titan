@@ -19,7 +19,7 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
-app = FastAPI(title="Titan API", version="0.4.0")
+app = FastAPI(title="Titan API", version="0.5.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[settings.frontend_origin],
@@ -36,11 +36,21 @@ class ChatMessage(BaseModel):
 
 class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=40)
+    web_search: bool = False
+
+
+class WebSource(BaseModel):
+    title: str
+    url: str
+    domain: str = ""
 
 
 class ChatResponse(BaseModel):
     reply: str
     model: str
+    web_search_used: bool = False
+    sources: list[WebSource] = Field(default_factory=list)
+    search_queries: list[str] = Field(default_factory=list)
 
 
 @app.get("/health")
@@ -68,18 +78,25 @@ async def chat(payload: ChatRequest):
         }
         for message in payload.messages
     ]
+    system_text = (
+        "You are Titan, a capable personal AI assistant. Be accurate, clear, "
+        "and transparent about uncertainty. Do not claim to have used tools "
+        "or accessed data unless that actually happened."
+    )
+    if payload.web_search:
+        system_text += (
+            " Web search is enabled. Use Google Search when current, changing, "
+            "or externally verifiable information would improve the answer. "
+            "Ground factual claims in the retrieved sources, distinguish facts "
+            "from uncertainty, and do not invent sources or URLs."
+        )
+
     request_body = {
-        "system_instruction": {
-            "parts": [{
-                "text": (
-                    "You are Titan, a capable personal AI assistant. Be accurate, "
-                    "clear, and transparent about uncertainty. Do not claim to have "
-                    "used tools or accessed data unless that actually happened."
-                )
-            }]
-        },
+        "system_instruction": {"parts": [{"text": system_text}]},
         "contents": contents,
     }
+    if payload.web_search:
+        request_body["tools"] = [{"googleSearch": {}}]
 
     # Try the primary model first, then a lighter fallback for transient capacity failures.
     models = [settings.gemini_model]
@@ -91,14 +108,14 @@ async def chat(payload: ChatRequest):
     delays = (1.0,)
     last_error_detail = "The Gemini service did not provide a usable response."
 
-    async with httpx.AsyncClient(timeout=45) as client:
+    async with httpx.AsyncClient(timeout=60) as client:
         for model in models:
             url = (
                 "https://generativelanguage.googleapis.com/v1beta/models/"
                 f"{model}:generateContent"
             )
 
-            # Two attempts per model: one retry with a short exponential-style delay.
+            # Two attempts per model: one retry with a short delay.
             for attempt in range(2):
                 try:
                     response = await client.post(
@@ -132,11 +149,39 @@ async def chat(payload: ChatRequest):
 
                     response.raise_for_status()
                     data = response.json()
-                    parts = data["candidates"][0]["content"]["parts"]
+                    candidate = data["candidates"][0]
+                    parts = candidate["content"]["parts"]
                     reply = "".join(part.get("text", "") for part in parts)
                     if not reply:
                         raise ValueError("Gemini returned no text")
-                    return ChatResponse(reply=reply, model=model)
+
+                    grounding = candidate.get("groundingMetadata") or {}
+                    sources = []
+                    seen_urls = set()
+                    for chunk in grounding.get("groundingChunks", []):
+                        web_source = chunk.get("web") or {}
+                        source_url = web_source.get("uri", "")
+                        if source_url and source_url not in seen_urls:
+                            seen_urls.add(source_url)
+                            sources.append(
+                                WebSource(
+                                    title=web_source.get("title") or web_source.get("domain") or source_url,
+                                    url=source_url,
+                                    domain=web_source.get("domain", ""),
+                                )
+                            )
+
+                    search_queries = list(dict.fromkeys(
+                        query for query in grounding.get("webSearchQueries", [])
+                        if isinstance(query, str) and query.strip()
+                    ))
+                    return ChatResponse(
+                        reply=reply,
+                        model=model,
+                        web_search_used=bool(payload.web_search and (sources or search_queries)),
+                        sources=sources,
+                        search_queries=search_queries,
+                    )
 
                 except httpx.HTTPStatusError as exc:
                     try:
