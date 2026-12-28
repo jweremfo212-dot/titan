@@ -70,34 +70,38 @@ def _merge_once(
 
 @njit
 def _encode_bytes(data: np.ndarray, merges: np.ndarray) -> np.ndarray:
-    """Apply learned BPE merges using the same greedy order as the reference."""
-    sequence = data.astype(np.int64)
+    """Apply learned BPE merges with reusable buffers and reference semantics."""
+    source = data.astype(np.int64)
+    target = np.empty(source.size, dtype=np.int64)
+    length = source.size
 
     for merge_index in range(merges.shape[0]):
         left = merges[merge_index, 0]
         right = merges[merge_index, 1]
         new_id = 256 + merge_index
 
-        output = np.empty(sequence.size, dtype=np.int64)
         read_index = 0
         write_index = 0
 
-        while read_index < sequence.size:
+        while read_index < length:
             if (
-                read_index + 1 < sequence.size
-                and sequence[read_index] == left
-                and sequence[read_index + 1] == right
+                read_index + 1 < length
+                and source[read_index] == left
+                and source[read_index + 1] == right
             ):
-                output[write_index] = new_id
+                target[write_index] = new_id
                 read_index += 2
             else:
-                output[write_index] = sequence[read_index]
+                target[write_index] = source[read_index]
                 read_index += 1
             write_index += 1
 
-        sequence = output[:write_index]
+        length = write_index
+        temporary = source
+        source = target
+        target = temporary
 
-    return sequence
+    return source[:length]
 
 
 @dataclass
