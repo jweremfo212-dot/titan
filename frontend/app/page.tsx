@@ -3,6 +3,7 @@
 import { FormEvent, useState } from "react";
 
 type Source = { title: string; url: string; domain?: string; published_date?: string };
+type Provider = "auto" | "gemini" | "deepseek" | "qwen";
 type Message = {
   role: "user" | "assistant";
   content: string;
@@ -18,7 +19,7 @@ export default function Home() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [webSearch, setWebSearch] = useState(false);
+  const [webSearch, setWebSearch] = useState(false);\n  const [provider, setProvider] = useState<Provider>("auto");
 
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
@@ -35,7 +36,7 @@ export default function Home() {
       const response = await fetch(`${API_URL}/api/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: next, web_search: webSearch })
+        body: JSON.stringify({ messages: next, web_search: webSearch, provider })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Titan could not respond.");
@@ -90,7 +91,7 @@ export default function Home() {
                 <article className={`message ${message.role}`} key={index}>
                   <div className="avatar">{message.role === "assistant" ? "T" : "Y"}</div>
                   <div className="message-body">
-                    <div className="message-role">{message.role === "assistant" ? "TITAN" : "YOU"}</div>
+                    <div className="message-role">{message.role === "assistant" ? `TITAN${message.provider ? ` · ${message.provider.toUpperCase()}${message.model ? ` / ${message.model}` : ""}` : ""}` : "YOU"}</div>
                     <p>{message.content}</p>
                     {message.webSearchUsed && (
                       <div className="search-meta">
@@ -122,7 +123,7 @@ export default function Home() {
         <form className="composer" onSubmit={sendMessage}>
           <textarea value={input} onChange={(event) => setInput(event.target.value)} placeholder="Message Titan…" rows={2} disabled={busy} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void sendMessage(event as unknown as FormEvent); } }} />
           <div className="composer-bottom">
-            <label className={`search-toggle ${webSearch ? "enabled" : ""}`}>
+            <label className="provider-picker">\n              <span>Model</span>\n              <select value={provider} onChange={(event) => setProvider(event.target.value as Provider)} disabled={busy}>\n                <option value="auto">Auto routing</option>\n                <option value="gemini">Gemini</option>\n                <option value="deepseek">DeepSeek</option>\n                <option value="qwen">Qwen</option>\n              </select>\n            </label>\n            <label className={`search-toggle ${webSearch ? "enabled" : ""}`}>
               <input type="checkbox" checked={webSearch} onChange={(event) => setWebSearch(event.target.checked)} disabled={busy} />
               <span>⌕</span> Search the web
             </label>
