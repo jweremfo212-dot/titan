@@ -101,7 +101,7 @@ def _reference_train(text: str, num_merges: int, min_frequency: int = 2):
         "aabbaaabbbbaaaabbbb",
     ],
 )
-def test_numpy_training_matches_original_merge_sequence(text: str) -> None:
+def test_numba_training_matches_original_merge_sequence(text: str) -> None:
     expected_tokens, expected_merges = _reference_train(text, 80)
     actual = BPETokenizer.train(text, num_merges=80)
 
@@ -110,7 +110,7 @@ def test_numpy_training_matches_original_merge_sequence(text: str) -> None:
     assert actual.decode(actual.encode(text)) == text
 
 
-def test_numpy_training_matches_original_on_deterministic_random_text() -> None:
+def test_numba_training_matches_original_on_deterministic_random_text() -> None:
     import random
     import string
 
