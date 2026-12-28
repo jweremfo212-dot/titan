@@ -100,9 +100,15 @@ async def chat(payload: ChatRequest):
                 raise ValueError("Gemini returned no text")
             return ChatResponse(reply=reply, model=settings.gemini_model)
     except httpx.HTTPStatusError as exc:
+        # Preserve Google's diagnostic message so provider errors can be identified.
+        try:
+            provider_error = exc.response.json().get("error", {}).get("message", "")
+        except (ValueError, AttributeError):
+            provider_error = ""
+        diagnostic = f" Gemini says: {provider_error}" if provider_error else ""
         raise HTTPException(
             status_code=502,
-            detail=f"Gemini API returned HTTP {exc.response.status_code}. Check the API key, model, and quota.",
+            detail=f"Gemini API returned HTTP {exc.response.status_code}.{diagnostic}",
         ) from exc
     except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
         raise HTTPException(
