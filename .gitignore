@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.pytest_cache/
+
+# Node
+node_modules/
+.next/
+out/
+.env.local
+.vercel/
+
+# Editors / OS
+.DS_Store
+.vscode/
