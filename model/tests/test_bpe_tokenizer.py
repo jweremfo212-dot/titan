@@ -124,7 +124,6 @@ def test_numba_training_matches_original_on_deterministic_random_text() -> None:
         assert actual.merges == expected_merges
 
 
-
 def _reference_encode(text: str, merges: list[tuple[int, int]]) -> list[int]:
     """Original Python encoder retained as an exact equivalence oracle."""
     sequence = list(text.encode("utf-8"))
@@ -147,36 +146,50 @@ def _reference_encode(text: str, merges: list[tuple[int, int]]) -> list[int]:
     return sequence
 
 
-def test_numba_encoding_matches_original_encoder() -> None:
+def test_linked_encoding_matches_reference_on_edge_cases() -> None:
     texts = [
+        "",
+        "a",
         "aaaaaaaaaaaaaaaaaaaa",
         "abababababababababab",
+        "abcabcabcabc xyzxyzxyz",
         "café — 東京 🌍",
         "the quick brown fox " * 20,
+        "aabbaaabbbbaaaabbbb",
     ]
     for text in texts:
-        tokenizer = BPETokenizer.train(text, num_merges=80)
+        tokenizer = BPETokenizer.train(text or "fallback", num_merges=80)
         assert tokenizer.encode(text) == _reference_encode(text, tokenizer.merges)
 
 
-def test_numba_encoding_matches_original_on_deterministic_random_text() -> None:
+def test_linked_encoding_matches_reference_on_deterministic_random_text() -> None:
     import random
     import string
 
     rng = random.Random(20261228)
     alphabet = string.ascii_lowercase + "     café東京"
-    for _ in range(20):
+    for _ in range(30):
         training_text = "".join(
             rng.choice(alphabet) for _ in range(rng.randint(40, 300))
         )
         tokenizer = BPETokenizer.train(training_text, num_merges=60)
         text = "".join(
-            rng.choice(alphabet) for _ in range(rng.randint(20, 500))
+            rng.choice(alphabet) for _ in range(rng.randint(0, 800))
         )
         assert tokenizer.encode(text) == _reference_encode(text, tokenizer.merges)
 
 
-def test_numba_encoding_handles_empty_text_and_no_merges() -> None:
+def test_linked_encoding_handles_empty_text_and_no_merges() -> None:
     tokenizer = BPETokenizer.train("abc", num_merges=0)
     assert tokenizer.encode("") == []
     assert tokenizer.encode("café") == list("café".encode("utf-8"))
+
+
+def test_linked_encoding_preserves_full_corpus_round_trip() -> None:
+    # A moderately large repeated corpus catches position/link maintenance bugs
+    # without making the regular unit suite excessively expensive.
+    text = ("The quick brown fox jumps over the lazy dog. " * 2_000)
+    tokenizer = BPETokenizer.train(text, num_merges=80)
+    encoded = tokenizer.encode(text)
+    assert tokenizer.decode(encoded) == text
+    assert encoded == _reference_encode(text, tokenizer.merges)
