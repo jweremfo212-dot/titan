@@ -1,12 +1,15 @@
 """A deterministic byte-level BPE tokenizer for AETHER 0.5.
 
-Training uses Numba-compiled pair counting and greedy replacement. The merge
-selection and replacement rules match the original Python implementation.
+Training uses Numba-compiled pair counting and greedy replacement. Encoding
+uses an occurrence-indexed linked sequence to avoid rescanning the full token
+sequence for every learned merge.
 """
 
 from __future__ import annotations
 
+from array import array
 from dataclasses import dataclass
+
 
 import numpy as np
 from numba import njit, types
@@ -50,8 +53,7 @@ def _merge_once(
     read_index = 0
     write_index = 0
 
-    # This scan deliberately uses the original greedy, left-to-right rule.
-    # It also handles overlapping (x, x) pairs correctly.
+    # Preserve the original greedy, left-to-right replacement rule.
     while read_index < sequence.size:
         if (
             read_index + 1 < sequence.size
@@ -68,40 +70,97 @@ def _merge_once(
     return output[:write_index], left, right, True
 
 
-@njit
-def _encode_bytes(data: np.ndarray, merges: np.ndarray) -> np.ndarray:
-    """Apply learned BPE merges with reusable buffers and reference semantics."""
-    source = data.astype(np.int64)
-    target = np.empty(source.size, dtype=np.int64)
-    length = source.size
+def _linked_list_encode(
+    data: bytes, merges: list[tuple[int, int]]
+) -> list[int]:
+    """Apply BPE merges using linked positions and indexed pair occurrences.
 
-    for merge_index in range(merges.shape[0]):
-        left = merges[merge_index, 0]
-        right = merges[merge_index, 1]
+    Original byte positions remain stable. A merge replaces its left position,
+    unlinks its right position, and updates only the neighboring pair entries.
+    Sorting the occurrence positions preserves the reference encoder's
+    left-to-right greedy behavior for each merge.
+    """
+    n = len(data)
+    if n == 0:
+        return []
+
+    vocab_size = 256 + len(merges)
+    tokens = array("i", data)
+    previous = array("i", (index - 1 for index in range(n)))
+    following = array("i", (index + 1 for index in range(n)))
+    following[-1] = -1
+    alive = bytearray(b"\\x01") * n
+
+    occurrences: dict[int, set[int]] = {}
+
+    def pair_key(left_token: int, right_token: int) -> int:
+        return left_token * vocab_size + right_token
+
+    def add_pair(index: int) -> None:
+        if index != -1:
+            next_index = following[index]
+            if next_index != -1:
+                key = pair_key(tokens[index], tokens[next_index])
+                occurrences.setdefault(key, set()).add(index)
+
+    def remove_pair(index: int) -> None:
+        if index != -1:
+            next_index = following[index]
+            if next_index != -1:
+                key = pair_key(tokens[index], tokens[next_index])
+                positions = occurrences.get(key)
+                if positions is not None:
+                    positions.discard(index)
+                    if not positions:
+                        del occurrences[key]
+
+    for index in range(n - 1):
+        add_pair(index)
+
+    for merge_index, (left, right) in enumerate(merges):
         new_id = 256 + merge_index
+        key = pair_key(left, right)
+        candidates = sorted(occurrences.get(key, ()))
 
-        read_index = 0
-        write_index = 0
+        for index in candidates:
+            if not alive[index]:
+                continue
 
-        while read_index < length:
-            if (
-                read_index + 1 < length
-                and source[read_index] == left
-                and source[read_index + 1] == right
-            ):
-                target[write_index] = new_id
-                read_index += 2
-            else:
-                target[write_index] = source[read_index]
-                read_index += 1
-            write_index += 1
+            right_index = following[index]
+            if right_index == -1 or not alive[right_index]:
+                continue
+            if tokens[index] != left or tokens[right_index] != right:
+                continue
 
-        length = write_index
-        temporary = source
-        source = target
-        target = temporary
+            before = previous[index]
+            after = following[right_index]
 
-    return source[:length]
+            # Remove all old edges affected by this replacement.
+            remove_pair(before)
+            remove_pair(index)
+            remove_pair(right_index)
+
+            # Keep the left position and unlink the right position.
+            tokens[index] = new_id
+            following[index] = after
+            if after != -1:
+                previous[after] = index
+
+            alive[right_index] = 0
+            previous[right_index] = -1
+            following[right_index] = -1
+
+            # Add the at most two new neighboring edges.
+            add_pair(before)
+            add_pair(index)
+
+    result: list[int] = []
+    index = 0
+    while index != -1:
+        result.append(tokens[index])
+        index = following[index]
+
+    return result
 
 
 @dataclass
@@ -164,12 +223,7 @@ class BPETokenizer:
         return len(self.token_bytes)
 
     def encode(self, text: str) -> list[int]:
-        data = np.frombuffer(text.encode("utf-8"), dtype=np.uint8)
-        if not self.merges:
-            return data.astype(np.int64).tolist()
-
-        merge_array = np.asarray(self.merges, dtype=np.int64)
-        return _encode_bytes(data, merge_array).tolist()
+        return _linked_list_encode(text.encode("utf-8"), self.merges)
 
     def decode(self, token_ids: list[int]) -> str:
         pieces = []
