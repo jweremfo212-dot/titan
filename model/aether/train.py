@@ -1,4 +1,4 @@
-"""Training entry point for AETHER 0.1."""
+"""Training entry point for AETHER 0.2."""
 
 from __future__ import annotations
 
@@ -9,14 +9,13 @@ from pathlib import Path
 
 import torch
 
+from .bpe_tokenizer import BPETokenizer
 from .config import ModelConfig
 from .model import AetherLanguageModel
 from .tokenizer import CharacterTokenizer
 
 
-def get_batch(
-    data: torch.Tensor, batch_size: int, block_size: int, device: torch.device
-) -> tuple[torch.Tensor, torch.Tensor]:
+def get_batch(data: torch.Tensor, batch_size: int, block_size: int, device: torch.device):
     if data.numel() <= block_size + 1:
         raise ValueError("Each data split must contain at least block_size + 2 tokens")
     starts = torch.randint(0, data.numel() - block_size - 1, (batch_size,))
@@ -26,17 +25,9 @@ def get_batch(
 
 
 @torch.no_grad()
-def estimate_loss(
-    model: AetherLanguageModel,
-    train_data: torch.Tensor,
-    val_data: torch.Tensor,
-    batch_size: int,
-    block_size: int,
-    eval_iters: int,
-    device: torch.device,
-) -> dict[str, float]:
+def estimate_loss(model, train_data, val_data, batch_size, block_size, eval_iters, device):
     model.eval()
-    results: dict[str, float] = {}
+    results = {}
     for split_name, split in (("train", train_data), ("val", val_data)):
         losses = []
         for _ in range(eval_iters):
@@ -50,8 +41,11 @@ def estimate_loss(
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Train AETHER 0.1 from random initialisation.")
+    parser = argparse.ArgumentParser(description="Train AETHER 0.2 from random initialisation.")
     parser.add_argument("--data", type=Path, default=Path("data/input.txt"))
+    parser.add_argument("--tokenizer", choices=("bpe", "character"), default="bpe")
+    parser.add_argument("--bpe-merges", type=int, default=512)
+    parser.add_argument("--bpe-min-frequency", type=int, default=2)
     parser.add_argument("--steps", type=int, default=1000)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--block-size", type=int, default=128)
@@ -64,14 +58,20 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--eval-iters", type=int, default=20)
     parser.add_argument("--val-fraction", type=float, default=0.1)
     parser.add_argument("--seed", type=int, default=1337)
-    parser.add_argument("--output", type=Path, default=Path("checkpoints/aether-0.1-base.pt"))
+    parser.add_argument("--output", type=Path, default=Path("checkpoints/aether-0.2-base.pt"))
     return parser.parse_args()
 
 
 def main() -> None:
     args = parse_args()
-    if args.steps < 1 or args.batch_size < 1 or args.eval_interval < 1 or args.eval_iters < 1:
-        raise SystemExit("steps, batch-size, eval-interval and eval-iters must be positive")
+    positive = (args.steps, args.batch_size, args.eval_interval, args.eval_iters,
+                args.block_size, args.n_embd, args.n_layer, args.n_head)
+    if any(value < 1 for value in positive):
+        raise SystemExit("steps, batch-size, eval settings, model dimensions and block-size must be positive")
+    if args.bpe_merges < 0 or args.bpe_min_frequency < 2:
+        raise SystemExit("bpe-merges must be non-negative and bpe-min-frequency must be at least 2")
+    if args.n_embd % args.n_head != 0:
+        raise SystemExit("n-embd must be divisible by n-head")
     if not 0.0 < args.val_fraction < 1.0:
         raise SystemExit("val-fraction must be between 0 and 1")
 
@@ -81,18 +81,24 @@ def main() -> None:
         torch.cuda.manual_seed_all(args.seed)
 
     if not args.data.is_file():
-        raise SystemExit(
-            f"Dataset not found: {args.data}. Add a UTF-8 text corpus or pass --data PATH."
-        )
+        raise SystemExit(f"Dataset not found: {args.data}. Add a UTF-8 text corpus or pass --data PATH.")
     text = args.data.read_text(encoding="utf-8")
-    tokenizer = CharacterTokenizer.from_text(text)
-    encoded = torch.tensor(tokenizer.encode(text), dtype=torch.long)
+    if not text:
+        raise SystemExit("Dataset is empty.")
 
+    if args.tokenizer == "bpe":
+        tokenizer = BPETokenizer.train(
+            text, num_merges=args.bpe_merges, min_frequency=args.bpe_min_frequency
+        )
+    else:
+        tokenizer = CharacterTokenizer.from_text(text)
+
+    encoded = torch.tensor(tokenizer.encode(text), dtype=torch.long)
     split_index = int(len(encoded) * (1.0 - args.val_fraction))
     train_data, val_data = encoded[:split_index], encoded[split_index:]
     if len(train_data) <= args.block_size + 1 or len(val_data) <= args.block_size + 1:
         raise SystemExit(
-            "Dataset is too small for this block size and validation fraction. "
+            "Tokenised dataset is too small for this block size and validation fraction. "
             "Use more text, reduce --block-size, or adjust --val-fraction."
         )
 
@@ -109,7 +115,9 @@ def main() -> None:
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
 
     print(f"Device: {device}")
-    print(f"Characters: {len(encoded):,} | Vocabulary: {tokenizer.vocab_size}")
+    print(f"Tokenizer: {args.tokenizer} | Vocabulary: {tokenizer.vocab_size:,}")
+    print(f"UTF-8 bytes: {len(text.encode('utf-8')):,} | Characters: {len(text):,} | Tokens: {len(encoded):,}")
+    print(f"Tokens per character: {len(encoded) / max(len(text), 1):.3f}")
     print(f"Parameters: {sum(p.numel() for p in model.parameters()):,}")
     print(f"Training steps: {args.steps}")
 
@@ -134,16 +142,24 @@ def main() -> None:
         optimizer.step()
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    tokenizer_type = "bpe" if args.tokenizer == "bpe" else "character"
     torch.save(
         {
             "model_config": config.to_dict(),
+            "tokenizer_type": tokenizer_type,
             "tokenizer": tokenizer.to_dict(),
             "model_state_dict": model.cpu().state_dict(),
             "training": {
+                "model_version": "AETHER-0.2" if tokenizer_type == "bpe" else "AETHER-0.1-compatible",
+                "tokenizer_type": tokenizer_type,
+                "bpe_merges": len(tokenizer.merges) if tokenizer_type == "bpe" else None,
                 "steps": args.steps,
                 "seed": args.seed,
                 "learning_rate": args.learning_rate,
                 "dataset_path": str(args.data),
+                "dataset_utf8_bytes": len(text.encode("utf-8")),
+                "dataset_characters": len(text),
+                "dataset_tokens": len(encoded),
             },
         },
         args.output,
