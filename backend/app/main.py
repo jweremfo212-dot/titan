@@ -51,6 +51,7 @@ class ChatResponse(BaseModel):
     web_search_used: bool = False
     sources: list[WebSource] = Field(default_factory=list)
     search_queries: list[str] = Field(default_factory=list)
+    search_suggestions_html: str | None = None
 
 
 @app.get("/health")
@@ -175,12 +176,44 @@ async def chat(payload: ChatRequest):
                         query for query in grounding.get("webSearchQueries", [])
                         if isinstance(query, str) and query.strip()
                     ))
+                    # Map grounding chunk indexes to the source numbers shown in the UI.
+                    source_number_by_chunk = {}
+                    for chunk_index, chunk in enumerate(grounding.get("groundingChunks", [])):
+                        web_source = chunk.get("web") or {}
+                        source_url = web_source.get("uri", "")
+                        if source_url:
+                            source_number_by_chunk[chunk_index] = next(
+                                index for index, source in enumerate(sources, start=1)
+                                if source.url == source_url
+                            )
+
+                    # Add compact inline references at the end of the exact grounded text segments.
+                    for support in sorted(
+                        grounding.get("groundingSupports", []),
+                        key=lambda item: item.get("segment", {}).get("endIndex", 0),
+                        reverse=True,
+                    ):
+                        end_index = support.get("segment", {}).get("endIndex")
+                        if not isinstance(end_index, int) or not 0 <= end_index <= len(reply):
+                            continue
+                        reference_numbers = sorted({
+                            source_number_by_chunk[index]
+                            for index in support.get("groundingChunkIndices", [])
+                            if index in source_number_by_chunk
+                        })
+                        if reference_numbers:
+                            marker = " [" + ", ".join(str(number) for number in reference_numbers) + "]"
+                            reply = reply[:end_index] + marker + reply[end_index:]
+
+                    search_entry_point = grounding.get("searchEntryPoint") or {}
+                    search_suggestions_html = search_entry_point.get("renderedContent")
                     return ChatResponse(
                         reply=reply,
                         model=model,
-                        web_search_used=bool(payload.web_search and (sources or search_queries)),
+                        web_search_used=bool(payload.web_search and (sources or search_queries or search_suggestions_html)),
                         sources=sources,
                         search_queries=search_queries,
+                        search_suggestions_html=search_suggestions_html,
                     )
 
                 except httpx.HTTPStatusError as exc:
