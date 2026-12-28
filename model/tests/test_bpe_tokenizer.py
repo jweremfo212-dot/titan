@@ -47,3 +47,78 @@ def test_bpe_decode_rejects_negative_and_out_of_range_ids() -> None:
         tokenizer.decode([-1])
     with pytest.raises(ValueError, match="Invalid token ID"):
         tokenizer.decode([tokenizer.vocab_size])
+
+
+def _reference_train(text: str, num_merges: int, min_frequency: int = 2):
+    """Original straightforward algorithm, retained as a correctness oracle."""
+    from collections import Counter
+
+    sequence = list(text.encode("utf-8"))
+    token_bytes = [bytes([value]) for value in range(256)]
+    merges = []
+
+    for _ in range(num_merges):
+        pair_counts = Counter(zip(sequence, sequence[1:]))
+        if not pair_counts:
+            break
+        best_pair, frequency = max(
+            pair_counts.items(),
+            key=lambda item: (item[1], -item[0][0], -item[0][1]),
+        )
+        if frequency < min_frequency:
+            break
+
+        left, right = best_pair
+        new_id = len(token_bytes)
+        updated = []
+        index = 0
+        while index < len(sequence):
+            if (
+                index + 1 < len(sequence)
+                and sequence[index] == left
+                and sequence[index + 1] == right
+            ):
+                updated.append(new_id)
+                index += 2
+            else:
+                updated.append(sequence[index])
+                index += 1
+        sequence = updated
+        token_bytes.append(token_bytes[left] + token_bytes[right])
+        merges.append(best_pair)
+
+    return token_bytes, merges
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "aaaaaaaaaaaaaaaaaaaa",
+        "abababababababababab",
+        "abcabcabcabc xyzxyzxyz",
+        "the quick brown fox jumps over the lazy dog " * 8,
+        "café — 東京 🌍 café — 東京 🌍",
+        "aabbaaabbbbaaaabbbb",
+    ],
+)
+def test_numpy_training_matches_original_merge_sequence(text: str) -> None:
+    expected_tokens, expected_merges = _reference_train(text, 80)
+    actual = BPETokenizer.train(text, num_merges=80)
+
+    assert actual.token_bytes == expected_tokens
+    assert actual.merges == expected_merges
+    assert actual.decode(actual.encode(text)) == text
+
+
+def test_numpy_training_matches_original_on_deterministic_random_text() -> None:
+    import random
+    import string
+
+    rng = random.Random(20261228)
+    alphabet = string.ascii_lowercase + "     café東京"
+    for _ in range(20):
+        text = "".join(rng.choice(alphabet) for _ in range(rng.randint(20, 300)))
+        expected_tokens, expected_merges = _reference_train(text, 60)
+        actual = BPETokenizer.train(text, num_merges=60)
+        assert actual.token_bytes == expected_tokens
+        assert actual.merges == expected_merges
