@@ -95,8 +95,10 @@ def main() -> None:
             num_merges=args.bpe_merges,
             min_frequency=args.bpe_min_frequency,
         )
-        encoded = torch.tensor(tokenizer.encode(text), dtype=torch.long)
-        split_index = len(tokenizer.encode(text[:train_char_end]))
+        train_tokens = tokenizer.encode(text[:train_char_end])
+        val_tokens = tokenizer.encode(text[train_char_end:])
+        encoded = torch.tensor(train_tokens + val_tokens, dtype=torch.long)
+        split_index = len(train_tokens)
     else:
         # Keep the original AETHER 0.1 character-tokenizer behaviour for
         # reproducibility of the first experiment.
