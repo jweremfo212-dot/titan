@@ -6,7 +6,7 @@ Titan is a personal AI assistant designed for research, reasoning, and tool-assi
 
 - **Web:** Next.js, React, TypeScript
 - **API:** Python, FastAPI
-- **AI model:** Google Gemini API, with primary and fallback models
+- **AI models:** Gemini, DeepSeek, and Qwen through a provider router with automatic failover
 - **Web search:** Tavily Search API (keyless mode for initial testing; optional API key)
 - **Configuration:** environment variables; secrets must never be committed
 
@@ -36,7 +36,7 @@ Open http://localhost:3000. The API runs at http://localhost:8000.
 
 ## Environment
 
-Set `GEMINI_API_KEY` in the backend environment. Optionally set `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL`, `TAVILY_API_KEY`, and `FRONTEND_ORIGIN`. Set `NEXT_PUBLIC_API_URL` in the frontend environment.
+Set `GEMINI_API_KEY` in the backend environment. Optionally set `DEEPSEEK_API_KEY` and `QWEN_API_KEY` to enable additional providers. Configure `DEEPSEEK_MODEL`, `QWEN_MODEL`, and `QWEN_BASE_URL` if needed. Titan's Auto routing uses Gemini first, then falls back to DeepSeek and Qwen when configured. You can also select a provider manually in the chat interface. Set `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL`, `TAVILY_API_KEY`, and `FRONTEND_ORIGIN` as needed. Set `NEXT_PUBLIC_API_URL` in the frontend environment.
 
 Get a Gemini API key from https://aistudio.google.com/api-keys. Keep it on the backend: never put it in a `NEXT_PUBLIC_*` variable, frontend code, or a Git commit.
 
@@ -44,4 +44,4 @@ Titan initially uses Tavily's keyless search mode for testing, which is free but
 
 ## Project status
 
-The foundation includes Gemini-powered chat, automatic model fallback, a web chat interface, a health endpoint, a server-time tool, and opt-in web search with linked sources. Persistent memory, file ingestion, authentication, and supervised multi-step workflows remain planned.
+The foundation includes multi-provider chat (Gemini, DeepSeek, and Qwen when API keys are configured), automatic provider failover, a web chat interface, a health endpoint, a server-time tool, and opt-in web search with linked sources. Persistent memory, file ingestion, authentication, and supervised multi-step workflows remain planned.
