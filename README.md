@@ -45,3 +45,9 @@ Titan initially uses Tavily's keyless search mode for testing, which is free but
 ## Project status
 
 The foundation includes multi-provider chat (Gemini, DeepSeek, and Qwen when API keys are configured), automatic provider failover, a web chat interface, a health endpoint, a server-time tool, and opt-in web search with linked sources. Persistent memory, file ingestion, authentication, and supervised multi-step workflows remain planned.
+
+## AETHER Labs model research
+
+The `model/` directory contains the initial AETHER 0.1 research implementation: a small decoder-only Transformer trained from random initialisation, with a character tokenizer, training/validation loop, checkpointing, sampling and tests. See [model/README.md](model/README.md) for setup and usage.
+
+AETHER model development is isolated from Titan's production API and frontend. The initial model is an educational research prototype, not yet an assistant-capable model.
