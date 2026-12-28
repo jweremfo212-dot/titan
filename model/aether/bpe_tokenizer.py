@@ -68,6 +68,38 @@ def _merge_once(
     return output[:write_index], left, right, True
 
 
+@njit
+def _encode_bytes(data: np.ndarray, merges: np.ndarray) -> np.ndarray:
+    """Apply learned BPE merges using the same greedy order as the reference."""
+    sequence = data.astype(np.int64)
+
+    for merge_index in range(merges.shape[0]):
+        left = merges[merge_index, 0]
+        right = merges[merge_index, 1]
+        new_id = 256 + merge_index
+
+        output = np.empty(sequence.size, dtype=np.int64)
+        read_index = 0
+        write_index = 0
+
+        while read_index < sequence.size:
+            if (
+                read_index + 1 < sequence.size
+                and sequence[read_index] == left
+                and sequence[read_index + 1] == right
+            ):
+                output[write_index] = new_id
+                read_index += 2
+            else:
+                output[write_index] = sequence[read_index]
+                read_index += 1
+            write_index += 1
+
+        sequence = output[:write_index]
+
+    return sequence
+
+
 @dataclass
 class BPETokenizer:
     """Byte-level BPE tokenizer with a serialisable, deterministic merge table."""
@@ -128,24 +160,12 @@ class BPETokenizer:
         return len(self.token_bytes)
 
     def encode(self, text: str) -> list[int]:
-        sequence = list(text.encode("utf-8"))
-        for merge_index, (left, right) in enumerate(self.merges):
-            new_id = 256 + merge_index
-            updated: list[int] = []
-            index = 0
-            while index < len(sequence):
-                if (
-                    index + 1 < len(sequence)
-                    and sequence[index] == left
-                    and sequence[index + 1] == right
-                ):
-                    updated.append(new_id)
-                    index += 2
-                else:
-                    updated.append(sequence[index])
-                    index += 1
-            sequence = updated
-        return sequence
+        data = np.frombuffer(text.encode("utf-8"), dtype=np.uint8)
+        if not self.merges:
+            return data.astype(np.int64).tolist()
+
+        merge_array = np.asarray(self.merges, dtype=np.int64)
+        return _encode_bytes(data, merge_array).tolist()
 
     def decode(self, token_ids: list[int]) -> str:
         pieces = []
