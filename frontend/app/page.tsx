@@ -2,7 +2,7 @@
 
 import { FormEvent, useState } from "react";
 
-type Source = { title: string; url: string; domain?: string };
+type Source = { title: string; url: string; domain?: string; published_date?: string };
 type Message = {
   role: "user" | "assistant";
   content: string;
@@ -98,7 +98,7 @@ export default function Home() {
                         {message.sources?.map((source, sourceIndex) => (
                           <a className="source-link" href={source.url} target="_blank" rel="noreferrer" key={source.url}>
                             <span className="source-number">{sourceIndex + 1}</span>
-                            <span><strong>{source.title}</strong>{source.domain && <small>{source.domain}</small>}</span>
+                            <span><strong>{source.title}</strong>{source.domain && <small>{source.domain}{source.published_date ? ` · ${source.published_date}` : ""}</small>}</span>
                             <span className="source-arrow">↗</span>
                           </a>
                         ))}
