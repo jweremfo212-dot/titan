@@ -44,6 +44,7 @@ class WebSource(BaseModel):
     title: str
     url: str
     domain: str = ""
+    published_date: str = ""
 
 
 class ChatResponse(BaseModel):
@@ -111,8 +112,11 @@ async def chat(payload: ChatRequest):
                     json={
                         "query": query,
                         "search_depth": "basic",
-                        "max_results": 5,
+                        "topic": "news" if any(term in query.lower() for term in ("news", "developments", "headlines", "announcements", "this week", "today")) else "general",
+                        "time_range": "day" if any(term in query.lower() for term in ("today", "past 24 hours", "last 24 hours")) else ("week" if any(term in query.lower() for term in ("this week", "past week", "last 7 days", "latest", "recent")) else None),
+                        "max_results": 8,
                         "include_answer": False,
+                        "include_raw_content": "markdown",
                     },
                 )
                 search_response.raise_for_status()
@@ -144,7 +148,8 @@ async def chat(payload: ChatRequest):
                 continue
             seen_urls.add(url_value)
             title = result.get("title") or url_value
-            content = (result.get("content") or "").strip()
+            published_date = result.get("published_date") or ""
+            content = (result.get("raw_content") or result.get("content") or "").strip()
             domain = result.get("source") or ""
             if not domain:
                 from urllib.parse import urlparse
@@ -169,7 +174,11 @@ async def chat(payload: ChatRequest):
             "When web excerpts are present, use them to answer the question, prioritise "
             "supported facts, and cite factual claims with bracketed source numbers such "
             "as [1] or [2]. Only use source numbers supplied in the excerpts; never invent "
-            "citations. If sources disagree or do not establish a fact, say so."
+            "citations. If sources disagree or do not establish a fact, say so. "
+            "For time-sensitive questions, check the supplied publication dates carefully. "
+            "Do not present older articles as developments from the requested period. "
+            "If the sources do not adequately cover the requested period, explicitly say so "
+            "rather than filling the answer with stale information."
         )
         last_user_index = next(
             index for index in range(len(payload.messages) - 1, -1, -1)
