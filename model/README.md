@@ -1,22 +1,24 @@
-# AETHER Labs — AETHER 0.1
+# AETHER Labs — AETHER 0.2
 
-AETHER 0.1 is the first educational language-model implementation for AETHER Labs. It is a small decoder-only Transformer trained from randomly initialised weights using causal next-character prediction.
+**Motto: Beyond prediction, towards reasoning.**
 
-**This is an experimental foundation, not yet a capable assistant or a competitor to large language models.** Its purpose is to establish a reproducible training and inference pipeline that we can improve scientifically.
+AETHER 0.2 is an experimental decoder-only Transformer trained from randomly initialised weights. It introduces a deterministic byte-level BPE tokenizer while retaining support for the AETHER 0.1 character-tokenizer format.
+
+This remains a small research and learning model, not a capable assistant or a competitor to large language models. The purpose is to build a reproducible training and evaluation pipeline and improve it through controlled experiments.
 
 ## What is implemented
 
-- A character-level tokenizer (deliberately simple for the first experiment).
-- A decoder-only Transformer with causal self-attention, residual connections, layer normalisation and feed-forward blocks.
-- Training and validation loss.
-- Reproducible random seeds.
-- Checkpoint saving and loading.
-- Autoregressive text generation.
-- Unit tests for the tokenizer and model.
+- Byte-level BPE tokenizer with all 256 base byte values and a serialisable merge table.
+- Optional character tokenizer for reproducing AETHER 0.1 experiments.
+- Decoder-only Transformer with causal self-attention, residual connections, layer normalisation and feed-forward blocks.
+- Training and validation loss, plus validation perplexity.
+- Reproducible random seeds and gradient clipping.
+- Model checkpoints containing weights, model configuration, tokenizer and training metadata.
+- Autoregressive text generation from both BPE and legacy character checkpoints.
 
 ## Setup
 
-Use Python 3.10 or newer. A CPU can run the small default configuration, although a CUDA-enabled PyTorch installation and GPU are preferable for longer experiments.
+Use Python 3.10 or newer.
 
 ```bash
 cd model
@@ -27,21 +29,23 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-For GPU training, install the PyTorch build appropriate for your CUDA version using the official selector at https://pytorch.org/get-started/locally/.
+For GPU training, install the PyTorch build appropriate for your CUDA version using https://pytorch.org/get-started/locally/.
 
 ## Prepare data
 
-Put a UTF-8 plain-text corpus at `model/data/input.txt`. Use text you have permission to use. Do not place secrets or personal data in the corpus.
+Put a UTF-8 plain-text corpus at `model/data/input.txt`. Use text you have permission to use. Keep a record of the corpus source, licence, preprocessing, and any filtering. Do not place secrets or personal data in the corpus.
 
-The first tokenizer operates on characters, so it learns only the characters present in the training file. This is intentionally a small first step; a subword tokenizer will come later.
-
-## Train
+## Train AETHER 0.2
 
 From the `model` directory:
 
 ```bash
-python -m aether.train --data data/input.txt --steps 1000
+python -m aether.train --data data/input.txt --tokenizer bpe --steps 1000
 ```
+
+The defaults are 512 BPE merges, a context length of 128 tokens, 128-dimensional embeddings, 4 Transformer blocks and 4 attention heads. These are initial experimental settings, not proven optimal values.
+
+The trainer reports corpus bytes, characters, token count, vocabulary size, parameter count, train loss, validation loss and validation perplexity. It saves to `checkpoints/aether-0.2-base.pt`.
 
 Useful options:
 
@@ -49,15 +53,19 @@ Useful options:
 python -m aether.train --help
 ```
 
-The trainer writes a checkpoint to `checkpoints/aether-0.1-base.pt` by default. It includes model configuration, tokenizer vocabulary, model weights and training metadata.
+To reproduce a character-tokenizer experiment:
+
+```bash
+python -m aether.train --tokenizer character --output checkpoints/aether-character-reproduction.pt
+```
 
 ## Generate text
 
 ```bash
-python -m aether.sample --checkpoint checkpoints/aether-0.1-base.pt --prompt "Once upon a time"
+python -m aether.sample --checkpoint checkpoints/aether-0.2-base.pt --prompt "Once upon a time"
 ```
 
-The prompt must contain characters seen in the training corpus.
+The sampler detects the tokenizer type from the checkpoint. It also supports older AETHER 0.1 checkpoints that do not contain a tokenizer type field.
 
 ## Tests
 
@@ -65,23 +73,13 @@ The prompt must contain characters seen in the training corpus.
 pytest -q
 ```
 
-## Initial model configuration
+## Important limitations and next research steps
 
-The default configuration is intentionally modest: 128-dimensional token embeddings, 4 Transformer blocks, 4 attention heads and a context length of 128 characters. The parameter count depends on the vocabulary size.
-
-## Important limitations
-
-- Character-level prediction is not modern subword language modelling.
-- Training on a tiny corpus produces memorisation and weak text generation.
-- A falling training loss alone does not demonstrate reasoning.
+- The BPE implementation is deliberately simple and prioritises clarity and determinism over speed. Its repeated full-sequence scans will become inefficient on large corpora.
+- Byte-level BPE guarantees that arbitrary UTF-8 input can be represented, but tokenisation quality depends on the corpus and merge count.
+- A small corpus and short training run will produce weak generation and may encourage memorisation.
+- Validation loss and perplexity measure next-token prediction, not reasoning ability.
 - This version has no instruction tuning, conversation protocol, tool use, retrieval, safety training or production inference server.
-- No model checkpoint is committed to Git; trained weights should be stored separately.
+- Trained weights are not committed to Git; store checkpoints separately and back them up.
 
-## Research sequence
-
-1. Verify the implementation and run a tiny overfit test.
-2. Train on a legally usable, documented corpus.
-3. Record validation loss and sample generations.
-4. Introduce a subword tokenizer.
-5. Scale the architecture and dataset only when compute and evaluation justify it.
-6. Investigate instruction tuning and reasoning evaluation after pretraining is reliable.
+Next: verify tokenizer correctness and speed, run tests, benchmark token compression, then perform a short training smoke test before scaling the model or dataset.
