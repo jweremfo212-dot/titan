@@ -83,3 +83,14 @@ pytest -q
 - Trained weights are not committed to Git; store checkpoints separately and back them up.
 
 Next: verify tokenizer correctness and speed, run tests, benchmark token compression, then perform a short training smoke test before scaling the model or dataset.
+
+
+## Experiment records and baseline protocol
+
+Experiment notes are stored in `model/experiments/`.
+
+- `AETHER_0.1_EXPERIMENT_RECORD.md` records the first character-tokenizer experiment.
+- `AETHER_0.2_SMOKE_TEST_RECORD.md` records the 100-step BPE training smoke test and tokenizer benchmark.
+- `AETHER_0.2_BASELINE_PROTOCOL.md` defines the controlled 1,000-step baseline. This is a protocol, not a claim that the run has already happened.
+
+Preserve checkpoints separately from source code. Before reusing an output path, copy or rename any checkpoint that must be retained. Colab runtime storage is temporary; verify a Drive or local backup rather than assuming a saved runtime checkpoint is persistent.
