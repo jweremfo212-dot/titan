@@ -89,7 +89,7 @@ def _linked_list_encode(
     previous = array("i", (index - 1 for index in range(n)))
     following = array("i", (index + 1 for index in range(n)))
     following[-1] = -1
-    alive = bytearray(b"\\x01") * n
+    alive = bytearray([1]) * n
 
     occurrences: dict[int, set[int]] = {}
 
