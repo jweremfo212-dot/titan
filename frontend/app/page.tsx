@@ -9,6 +9,7 @@ type Message = {
   sources?: Source[];
   searchQueries?: string[];
   webSearchUsed?: boolean;
+  searchSuggestionsHtml?: string;
 };
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -46,7 +47,8 @@ export default function Home() {
           content: data.reply,
           sources: data.sources || [],
           searchQueries: data.search_queries || [],
-          webSearchUsed: data.web_search_used || false
+          webSearchUsed: data.web_search_used || false,
+          searchSuggestionsHtml: data.search_suggestions_html || ""
         }
       ]);
     } catch (err) {
@@ -102,6 +104,9 @@ export default function Home() {
                             <span className="source-arrow">↗</span>
                           </a>
                         ))}
+                        {message.searchSuggestionsHtml && (
+                          <div className="google-search-suggestions" dangerouslySetInnerHTML={{ __html: message.searchSuggestionsHtml }} />
+                        )}
                         {message.searchQueries && message.searchQueries.length > 0 && (
                           <details className="search-queries">
                             <summary>Searches used</summary>
