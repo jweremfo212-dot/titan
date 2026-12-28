@@ -10,6 +10,8 @@ type Message = {
   sources?: Source[];
   searchQueries?: string[];
   webSearchUsed?: boolean;
+  provider?: string;
+  model?: string;
 };
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
@@ -19,7 +21,8 @@ export default function Home() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [webSearch, setWebSearch] = useState(false);\n  const [provider, setProvider] = useState<Provider>("auto");
+  const [webSearch, setWebSearch] = useState(false);
+  const [provider, setProvider] = useState<Provider>("auto");
 
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
@@ -47,7 +50,9 @@ export default function Home() {
           content: data.reply,
           sources: data.sources || [],
           searchQueries: data.search_queries || [],
-          webSearchUsed: data.web_search_used || false
+          webSearchUsed: data.web_search_used || false,
+          provider: data.provider || "gemini",
+          model: data.model || ""
         }
       ]);
     } catch (err) {
@@ -123,7 +128,16 @@ export default function Home() {
         <form className="composer" onSubmit={sendMessage}>
           <textarea value={input} onChange={(event) => setInput(event.target.value)} placeholder="Message Titan…" rows={2} disabled={busy} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void sendMessage(event as unknown as FormEvent); } }} />
           <div className="composer-bottom">
-            <label className="provider-picker">\n              <span>Model</span>\n              <select value={provider} onChange={(event) => setProvider(event.target.value as Provider)} disabled={busy}>\n                <option value="auto">Auto routing</option>\n                <option value="gemini">Gemini</option>\n                <option value="deepseek">DeepSeek</option>\n                <option value="qwen">Qwen</option>\n              </select>\n            </label>\n            <label className={`search-toggle ${webSearch ? "enabled" : ""}`}>
+            <label className="provider-picker">
+              <span>Model</span>
+              <select value={provider} onChange={(event) => setProvider(event.target.value as Provider)} disabled={busy}>
+                <option value="auto">Auto routing</option>
+                <option value="gemini">Gemini</option>
+                <option value="deepseek">DeepSeek</option>
+                <option value="qwen">Qwen</option>
+              </select>
+            </label>
+            <label className={`search-toggle ${webSearch ? "enabled" : ""}`}>
               <input type="checkbox" checked={webSearch} onChange={(event) => setWebSearch(event.target.checked)} disabled={busy} />
               <span>⌕</span> Search the web
             </label>
