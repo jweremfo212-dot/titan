@@ -1,14 +1,18 @@
-"""A deterministic byte-level BPE tokenizer for AETHER 0.2.
+"""A deterministic byte-level BPE tokenizer for AETHER 0.5.
 
 The initial vocabulary contains all 256 byte values. Training repeatedly merges
 the most frequent adjacent token pair, making the tokenizer lossless for UTF-8
-text while allowing common character sequences to become single tokens.
+text while allowing common byte sequences to become single tokens.
+
+NumPy accelerates pair counting and non-overlapping replacement while
+preserving the original implementation's merge-selection semantics.
 """
 
 from __future__ import annotations
 
-from collections import Counter
 from dataclasses import dataclass
+
+import numpy as np
 
 
 @dataclass
@@ -33,7 +37,9 @@ class BPETokenizer:
                 raise ValueError("BPE merge token bytes do not match its components")
 
     @classmethod
-    def train(cls, text: str, num_merges: int = 256, min_frequency: int = 2) -> "BPETokenizer":
+    def train(
+        cls, text: str, num_merges: int = 256, min_frequency: int = 2
+    ) -> "BPETokenizer":
         if not text:
             raise ValueError("Cannot train a tokenizer on empty text")
         if num_merges < 0:
@@ -41,35 +47,58 @@ class BPETokenizer:
         if min_frequency < 2:
             raise ValueError("min_frequency must be at least 2")
 
-        sequence = list(text.encode("utf-8"))
+        sequence = np.frombuffer(text.encode("utf-8"), dtype=np.uint8).astype(
+            np.int64
+        )
         token_bytes = [bytes([value]) for value in range(256)]
         merges: list[tuple[int, int]] = []
 
         for _ in range(num_merges):
-            pair_counts = Counter(zip(sequence, sequence[1:]))
-            if not pair_counts:
+            if sequence.size < 2:
                 break
-            best_pair, frequency = max(
-                pair_counts.items(), key=lambda item: (item[1], -item[0][0], -item[0][1])
+
+            # Unique keys are returned in sorted order. Encoding a pair as
+            # left * vocab_size + right therefore preserves the original
+            # tie-break: highest frequency, then smallest left, then right.
+            vocab_size = len(token_bytes)
+            pair_keys = sequence[:-1] * vocab_size + sequence[1:]
+            unique_keys, counts = np.unique(pair_keys, return_counts=True)
+
+            highest_frequency = int(counts.max())
+            if highest_frequency < min_frequency:
+                break
+
+            best_key = int(unique_keys[np.flatnonzero(counts == highest_frequency)[0]])
+            left, right = divmod(best_key, vocab_size)
+
+            # Find every occurrence of the selected pair. For left != right,
+            # occurrences cannot overlap. For (x, x), choose the first match
+            # in each contiguous run and then every other match, reproducing
+            # the original greedy left-to-right non-overlapping replacement.
+            matches = np.flatnonzero(
+                (sequence[:-1] == left) & (sequence[1:] == right)
             )
-            if frequency < min_frequency:
-                break
 
-            left, right = best_pair
+            if left == right and matches.size > 1:
+                run_starts = np.empty(matches.size, dtype=bool)
+                run_starts[0] = True
+                run_starts[1:] = np.diff(matches) > 1
+                run_start_positions = np.maximum.accumulate(
+                    np.where(run_starts, matches, 0)
+                )
+                matches = matches[
+                    (matches - run_start_positions) % 2 == 0
+                ]
+
             new_id = len(token_bytes)
-            updated: list[int] = []
-            index = 0
-            while index < len(sequence):
-                if index + 1 < len(sequence) and sequence[index] == left and sequence[index + 1] == right:
-                    updated.append(new_id)
-                    index += 2
-                else:
-                    updated.append(sequence[index])
-                    index += 1
+            replaced = sequence.copy()
+            replaced[matches] = new_id
+            keep = np.ones(sequence.size, dtype=bool)
+            keep[matches + 1] = False
+            sequence = replaced[keep]
 
-            sequence = updated
             token_bytes.append(token_bytes[left] + token_bytes[right])
-            merges.append(best_pair)
+            merges.append((left, right))
 
         return cls(token_bytes=token_bytes, merges=merges)
 
@@ -84,7 +113,11 @@ class BPETokenizer:
             updated: list[int] = []
             index = 0
             while index < len(sequence):
-                if index + 1 < len(sequence) and sequence[index] == left and sequence[index + 1] == right:
+                if (
+                    index + 1 < len(sequence)
+                    and sequence[index] == left
+                    and sequence[index + 1] == right
+                ):
                     updated.append(new_id)
                     index += 2
                 else:
