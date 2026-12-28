@@ -15,3 +15,10 @@ out/
 # Editors / OS
 .DS_Store
 .vscode/
+
+# AETHER model experiments
+model/.venv/
+model/__pycache__/
+model/.pytest_cache/
+model/checkpoints/
+model/data/input.txt
