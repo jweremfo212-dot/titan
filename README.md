@@ -6,7 +6,7 @@ Titan is a personal AI assistant designed for research, reasoning, and tool-assi
 
 - **Web:** Next.js, React, TypeScript
 - **API:** Python, FastAPI
-- **Model provider:** OpenAI-compatible Chat Completions API
+- **Model provider:** Google Gemini API
 - **Initial tools:** safe calculator and current server time
 - **Configuration:** environment variables; secrets must never be committed
 
@@ -36,10 +36,10 @@ Open http://localhost:3000. The API runs at http://localhost:8000.
 
 ## Environment
 
-Set `OPENAI_API_KEY` and optionally `OPENAI_BASE_URL` / `MODEL_NAME` in the backend environment. Set `NEXT_PUBLIC_API_URL` in the frontend environment.
+Set `GEMINI_API_KEY` in the backend environment. Optionally set `GEMINI_MODEL` and `FRONTEND_ORIGIN`. Set `NEXT_PUBLIC_API_URL` in the frontend environment.
 
-Do not put API keys in frontend variables or commit real secrets.
+Get a Gemini API key from https://aistudio.google.com/api-keys. Keep it on the backend: never put it in a `NEXT_PUBLIC_*` variable, frontend code, or a Git commit.
 
 ## Project status
 
-This repository contains the initial working foundation. Authentication, persistent memory, file ingestion, web research, and supervised multi-step workflows are planned for subsequent milestones.
+The initial foundation includes a Gemini-powered chat API, a web chat interface, a health endpoint, and a server-time tool. Authentication, persistent memory, file ingestion, web research, and supervised multi-step workflows are planned for subsequent milestones.
