@@ -7,7 +7,7 @@ sequence for every learned merge.
 
 from __future__ import annotations
 
-from array import array
+from collections import defaultdict
 from dataclasses import dataclass
 
 
@@ -73,49 +73,35 @@ def _merge_once(
 def _linked_list_encode(
     data: bytes, merges: list[tuple[int, int]]
 ) -> list[int]:
-    """Apply BPE merges using linked positions and indexed pair occurrences.
+    """Apply BPE merges using inline pair-occurrence updates.
 
     Original byte positions remain stable. A merge replaces its left position,
-    unlinks its right position, and updates only the neighboring pair entries.
-    Sorting the occurrence positions preserves the reference encoder's
-    left-to-right greedy behavior for each merge.
+    unlinks its right position, and updates only neighboring pair occurrences.
+    Sorting candidate positions preserves the reference encoder's greedy,
+    left-to-right behavior for each merge.
     """
     n = len(data)
+
     if n == 0:
         return []
 
     vocab_size = 256 + len(merges)
-    tokens = array("i", data)
-    previous = array("i", (index - 1 for index in range(n)))
-    following = array("i", (index + 1 for index in range(n)))
-    following[-1] = -1
-    alive = bytearray([1]) * n
 
-    occurrences: dict[int, set[int]] = {}
+    tokens = list(data)
+    previous = [index - 1 for index in range(n)]
+    following = [index + 1 for index in range(n)]
+    following[-1] = -1
+    alive = [True] * n
+
+    occurrences = defaultdict(set)
 
     def pair_key(left_token: int, right_token: int) -> int:
         return left_token * vocab_size + right_token
 
-    def add_pair(index: int) -> None:
-        if index != -1:
-            next_index = following[index]
-            if next_index != -1:
-                key = pair_key(tokens[index], tokens[next_index])
-                occurrences.setdefault(key, set()).add(index)
-
-    def remove_pair(index: int) -> None:
-        if index != -1:
-            next_index = following[index]
-            if next_index != -1:
-                key = pair_key(tokens[index], tokens[next_index])
-                positions = occurrences.get(key)
-                if positions is not None:
-                    positions.discard(index)
-                    if not positions:
-                        del occurrences[key]
-
+    # Register all adjacent pairs in the original byte sequence.
     for index in range(n - 1):
-        add_pair(index)
+        key = pair_key(tokens[index], tokens[index + 1])
+        occurrences[key].add(index)
 
     for merge_index, (left, right) in enumerate(merges):
         new_id = 256 + merge_index
@@ -127,41 +113,59 @@ def _linked_list_encode(
                 continue
 
             right_index = following[index]
+
             if right_index == -1 or not alive[right_index]:
                 continue
+
             if tokens[index] != left or tokens[right_index] != right:
                 continue
 
             before = previous[index]
             after = following[right_index]
 
-            # Remove all old edges affected by this replacement.
-            remove_pair(before)
-            remove_pair(index)
-            remove_pair(right_index)
+            # Remove old pair occurrences affected by this merge.
+            if before != -1 and following[before] != -1:
+                old_key = pair_key(tokens[before], tokens[following[before]])
+                occurrences[old_key].discard(before)
 
-            # Keep the left position and unlink the right position.
+            if following[index] != -1:
+                old_key = pair_key(tokens[index], tokens[following[index]])
+                occurrences[old_key].discard(index)
+
+            if following[right_index] != -1:
+                old_key = pair_key(
+                    tokens[right_index], tokens[following[right_index]]
+                )
+                occurrences[old_key].discard(right_index)
+
+            # Merge: retain the left position and unlink the right position.
             tokens[index] = new_id
             following[index] = after
+
             if after != -1:
                 previous[after] = index
 
-            alive[right_index] = 0
+            alive[right_index] = False
             previous[right_index] = -1
             following[right_index] = -1
 
-            # Add the at most two new neighboring edges.
-            add_pair(before)
-            add_pair(index)
+            # Register the at most two new neighboring pair occurrences.
+            if before != -1 and following[before] != -1:
+                new_key = pair_key(tokens[before], tokens[following[before]])
+                occurrences[new_key].add(before)
+
+            if following[index] != -1:
+                new_key = pair_key(tokens[index], tokens[following[index]])
+                occurrences[new_key].add(index)
 
     result: list[int] = []
     index = 0
+
     while index != -1:
         result.append(tokens[index])
         index = following[index]
 
     return result
-
 
 @dataclass
 class BPETokenizer:
