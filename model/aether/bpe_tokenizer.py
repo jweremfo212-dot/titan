@@ -57,15 +57,10 @@ class BPETokenizer:
 
             left, right = best_pair
             new_id = len(token_bytes)
-            merged_bytes = token_bytes[left] + token_bytes[right]
             updated: list[int] = []
             index = 0
             while index < len(sequence):
-                if (
-                    index + 1 < len(sequence)
-                    and sequence[index] == left
-                    and sequence[index + 1] == right
-                ):
+                if index + 1 < len(sequence) and sequence[index] == left and sequence[index + 1] == right:
                     updated.append(new_id)
                     index += 2
                 else:
@@ -73,7 +68,7 @@ class BPETokenizer:
                     index += 1
 
             sequence = updated
-            token_bytes.append(merged_bytes)
+            token_bytes.append(token_bytes[left] + token_bytes[right])
             merges.append(best_pair)
 
         return cls(token_bytes=token_bytes, merges=merges)
@@ -89,11 +84,7 @@ class BPETokenizer:
             updated: list[int] = []
             index = 0
             while index < len(sequence):
-                if (
-                    index + 1 < len(sequence)
-                    and sequence[index] == left
-                    and sequence[index + 1] == right
-                ):
+                if index + 1 < len(sequence) and sequence[index] == left and sequence[index + 1] == right:
                     updated.append(new_id)
                     index += 2
                 else:
@@ -103,11 +94,12 @@ class BPETokenizer:
         return sequence
 
     def decode(self, token_ids: list[int]) -> str:
-        try:
-            raw = b"".join(self.token_bytes[int(token_id)] for token_id in token_ids)
-        except (IndexError, TypeError, ValueError) as error:
-            raise ValueError("Token IDs contain an unknown vocabulary index") from error
-        return raw.decode("utf-8", errors="replace")
+        pieces = []
+        for token_id in token_ids:
+            if not isinstance(token_id, int) or not 0 <= token_id < self.vocab_size:
+                raise ValueError(f"Invalid token ID: {token_id!r}")
+            pieces.append(self.token_bytes[token_id])
+        return b"".join(pieces).decode("utf-8", errors="replace")
 
     def to_dict(self) -> dict[str, list]:
         return {
