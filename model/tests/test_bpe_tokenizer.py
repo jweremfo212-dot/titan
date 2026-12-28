@@ -122,3 +122,61 @@ def test_numba_training_matches_original_on_deterministic_random_text() -> None:
         actual = BPETokenizer.train(text, num_merges=60)
         assert actual.token_bytes == expected_tokens
         assert actual.merges == expected_merges
+
+
+
+def _reference_encode(text: str, merges: list[tuple[int, int]]) -> list[int]:
+    """Original Python encoder retained as an exact equivalence oracle."""
+    sequence = list(text.encode("utf-8"))
+    for merge_index, (left, right) in enumerate(merges):
+        new_id = 256 + merge_index
+        updated = []
+        index = 0
+        while index < len(sequence):
+            if (
+                index + 1 < len(sequence)
+                and sequence[index] == left
+                and sequence[index + 1] == right
+            ):
+                updated.append(new_id)
+                index += 2
+            else:
+                updated.append(sequence[index])
+                index += 1
+        sequence = updated
+    return sequence
+
+
+def test_numba_encoding_matches_original_encoder() -> None:
+    texts = [
+        "aaaaaaaaaaaaaaaaaaaa",
+        "abababababababababab",
+        "café — 東京 🌍",
+        "the quick brown fox " * 20,
+    ]
+    for text in texts:
+        tokenizer = BPETokenizer.train(text, num_merges=80)
+        assert tokenizer.encode(text) == _reference_encode(text, tokenizer.merges)
+
+
+def test_numba_encoding_matches_original_on_deterministic_random_text() -> None:
+    import random
+    import string
+
+    rng = random.Random(20261228)
+    alphabet = string.ascii_lowercase + "     café東京"
+    for _ in range(20):
+        training_text = "".join(
+            rng.choice(alphabet) for _ in range(rng.randint(40, 300))
+        )
+        tokenizer = BPETokenizer.train(training_text, num_merges=60)
+        text = "".join(
+            rng.choice(alphabet) for _ in range(rng.randint(20, 500))
+        )
+        assert tokenizer.encode(text) == _reference_encode(text, tokenizer.merges)
+
+
+def test_numba_encoding_handles_empty_text_and_no_merges() -> None:
+    tokenizer = BPETokenizer.train("abc", num_merges=0)
+    assert tokenizer.encode("") == []
+    assert tokenizer.encode("café") == list("café".encode("utf-8"))
