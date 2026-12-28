@@ -17,8 +17,8 @@ from .tokenizer import CharacterTokenizer
 def get_batch(
     data: torch.Tensor, batch_size: int, block_size: int, device: torch.device
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    if data.numel() <= block_size:
-        raise ValueError("Training split must contain more tokens than block_size")
+    if data.numel() <= block_size + 1:
+        raise ValueError("Each data split must contain at least block_size + 2 tokens")
     starts = torch.randint(0, data.numel() - block_size - 1, (batch_size,))
     x = torch.stack([data[start : start + block_size] for start in starts])
     y = torch.stack([data[start + 1 : start + block_size + 1] for start in starts])
@@ -90,10 +90,10 @@ def main() -> None:
 
     split_index = int(len(encoded) * (1.0 - args.val_fraction))
     train_data, val_data = encoded[:split_index], encoded[split_index:]
-    if len(train_data) <= args.block_size or len(val_data) <= args.block_size:
+    if len(train_data) <= args.block_size + 1 or len(val_data) <= args.block_size + 1:
         raise SystemExit(
             "Dataset is too small for this block size and validation fraction. "
-            "Use more text or reduce --block-size."
+            "Use more text, reduce --block-size, or adjust --val-fraction."
         )
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
