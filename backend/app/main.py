@@ -155,10 +155,11 @@ async def chat(payload: ChatRequest):
                 from urllib.parse import urlparse
                 domain = urlparse(url_value).netloc
             source_number = len(sources) + 1
-            sources.append(WebSource(title=title, url=url_value, domain=domain))
+            sources.append(WebSource(title=title, url=url_value, domain=domain, published_date=published_date))
             result_context.append(
-                f"[{source_number}] {title}\nURL: {url_value}\n"
-                f"Relevant content: {content[:3500]}"
+                f"[{source_number}] {title}\\nURL: {url_value}\\n"
+                f"Published: {published_date or 'Unknown'}\\n"
+                f"Relevant content: {content[:5000]}"
             )
 
         if not result_context:
