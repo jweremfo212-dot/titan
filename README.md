@@ -76,7 +76,7 @@ Open http://localhost:3000.
 
 ## Authentication and API security
 
-The AI-consuming API routes require a valid Supabase user access token in the `Authorization: Bearer <access-token>` header. The backend validates the token with the Supabase Auth user endpoint. Requests without a valid signed-in session are rejected.
+The AI-consuming API routes require a valid Supabase user access token in the `Authorization: Bearer <access-token>` header. The backend validates the token with the Supabase Auth user endpoint. Requests without a valid signed-in session are rejected. A process-local guardrail limits each user to 30 AI API requests per minute; because this limiter is not shared between instances, configure a shared limiter such as Redis before horizontally scaling the backend.
 
 The health and AETHER status endpoints expose service/model status only and do not invoke paid model providers. CORS is configured separately and is not an authentication mechanism.
 
