@@ -86,12 +86,13 @@ export default function Home() {
         const localItems = JSON.parse(saved) as Conversation[];
         if (Array.isArray(localItems) && localItems.length) {
           for (const item of localItems) {
-            const { error: insertError } = await supabase.from("conversations").insert({
+            const { error: insertError } = await supabase.from("conversations").upsert({
+              id: item.id,
               user_id: userId,
               title: item.title || "Imported conversation",
               messages: item.messages || [],
               updated_at: new Date(item.updatedAt || Date.now()).toISOString()
-            });
+            }, { onConflict: "id" });
             if (insertError) throw insertError;
           }
           localStorage.removeItem(STORAGE_KEY);
