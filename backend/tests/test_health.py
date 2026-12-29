@@ -1,6 +1,6 @@
 from fastapi.testclient import TestClient
 
-from app.main import ChatRequest, app
+from app.main import ChatRequest, app, require_authenticated_user
 
 client = TestClient(app)
 
@@ -18,7 +18,12 @@ def test_time_tool_returns_utc():
 
 
 def test_chat_rejects_empty_messages():
-    response = client.post("/api/chat", json={"messages": []})
+    # Bypass the auth dependency only for this schema-validation test.
+    app.dependency_overrides[require_authenticated_user] = lambda: "test-user"
+    try:
+        response = client.post("/api/chat", json={"messages": []})
+    finally:
+        app.dependency_overrides.clear()
     assert response.status_code == 422
 
 
