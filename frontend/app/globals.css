@@ -315,3 +315,14 @@ html,body{background:#212121;color:#ececec;font-family:Arial,Helvetica,sans-seri
  .memory-item>p{font-size:15px}
 }
 @media(prefers-reduced-motion:reduce){.ambient,.emblem-ring{animation:none}}
+
+
+/* TITAN voice controls */
+.composer-actions .voice-input-button{width:38px;height:38px;display:grid;place-items:center;padding:0;border:1px solid rgba(255,255,255,.14);border-radius:50%;background:#3a3a3a;color:#f2f2f2;font-size:16px;box-shadow:none}
+.composer-actions .voice-input-button:hover:not(:disabled){background:#4a4a4a;transform:none}
+.composer-actions .voice-input-button.listening{background:#7f3030;color:#fff;border-color:rgba(255,130,130,.55);animation:voice-pulse 1.2s ease-in-out infinite}
+.composer-actions .voice-input-button:disabled{opacity:.4;cursor:not-allowed}
+@keyframes voice-pulse{50%{box-shadow:0 0 0 7px rgba(220,85,85,.12)}}
+.message-voice-button{margin-left:auto;padding:5px 9px;border:1px solid rgba(255,255,255,.12);border-radius:16px;background:#292929;color:#c8c8c8;font-size:11px;white-space:nowrap}
+.message-voice-button:hover,.message-voice-button.active{background:#3b3b3b;color:#fff;border-color:rgba(255,255,255,.22)}
+@media(max-width:650px){.composer-actions .voice-input-button{width:36px;height:36px;font-size:15px}.message-voice-button{font-size:10px;padding:5px 8px}}
