@@ -22,9 +22,12 @@ const STORAGE_KEY = "titan.workspace.v1";
 const supabase = isSupabaseConfigured ? createClient() : null;
 
 function newId() {
-  return typeof crypto !== "undefined" && "randomUUID" in crypto
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (character) => {
+    const random = Math.floor(Math.random() * 16);
+    const value = character === "x" ? random : ((random & 0x3) | 0x8);
+    return value.toString(16);
+  });
 }
 function titleFrom(text: string) {
   const clean = text.replace(/\s+/g, " ").trim();
