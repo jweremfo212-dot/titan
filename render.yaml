@@ -9,8 +9,18 @@ services:
     envVars:
       - key: GEMINI_API_KEY
         sync: false
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: QWEN_API_KEY
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        value: https://yjchriweptqxpnpidiuc.supabase.co
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
       - key: FRONTEND_ORIGIN
-        value: https://titan-f12x-git-feature-persistent-memory-chat-history-jj1-1d75.vercel.app
+        value: https://titan-f12x.vercel.app,https://titan-f12x-git-feature-persistent-memory-chat-history-jj1-1d75.vercel.app
       - key: GEMINI_MODEL
         value: gemini-3.8-flash
       - key: GEMINI_FALLBACK_MODEL

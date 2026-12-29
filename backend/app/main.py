@@ -1,11 +1,14 @@
 import asyncio
 import random
+import time
+from collections import deque
 from datetime import datetime, timezone
 from typing import Literal
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -22,12 +25,96 @@ class Settings(BaseSettings):
     qwen_model: str = "qwen3.8-flash"
     qwen_base_url: str = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
     tavily_api_key: str = ""
+    supabase_url: str = ""
+    supabase_publishable_key: str = ""
     aether_checkpoint_path: str = ""
     frontend_origin: str = "http://localhost:3000"
 
 
 settings = Settings()
-app = FastAPI(title="Titan API", version="0.7.0")
+app = FastAPI(title="Titan API", version="0.8.0")
+bearer_scheme = HTTPBearer(auto_error=False)
+
+
+async def require_authenticated_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> str:
+    """Validate the caller's Supabase access token and return its user ID."""
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(
+            status_code=401,
+            detail="Sign in to use TITAN's AI services.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not settings.supabase_url.strip() or not settings.supabase_publishable_key.strip():
+        raise HTTPException(
+            status_code=503,
+            detail="TITAN authentication is not configured on the API.",
+        )
+
+    try:
+        async with httpx.AsyncClient(timeout=10) as auth_client:
+            response = await auth_client.get(
+                f"{settings.supabase_url.rstrip('/')}/auth/v1/user",
+                headers={
+                    "apikey": settings.supabase_publishable_key.strip(),
+                    "Authorization": f"Bearer {credentials.credentials}",
+                },
+            )
+    except httpx.RequestError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="TITAN could not verify your session. Please try again.",
+        ) from exc
+
+    if response.status_code in (401, 403):
+        raise HTTPException(
+            status_code=401,
+            detail="Your session is invalid or has expired. Please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if response.status_code != 200:
+        raise HTTPException(
+            status_code=503,
+            detail="TITAN authentication is temporarily unavailable.",
+        )
+
+    try:
+        user_id = response.json().get("id")
+    except (ValueError, AttributeError):
+        user_id = None
+    if not isinstance(user_id, str) or not user_id:
+        raise HTTPException(status_code=401, detail="The session did not identify a valid user.")
+    return user_id
+
+
+# Process-local guardrail. Use a shared limiter (for example Redis) before
+# scaling the API to multiple instances.
+_RATE_LIMIT_WINDOW_SECONDS = 60
+_RATE_LIMIT_MAX_REQUESTS = 30
+_user_request_times: dict[str, deque[float]] = {}
+_user_request_lock = asyncio.Lock()
+
+
+async def enforce_user_rate_limit(
+    user_id: str = Depends(require_authenticated_user),
+) -> str:
+    now = time.monotonic()
+    async with _user_request_lock:
+        timestamps = _user_request_times.setdefault(user_id, deque())
+        while timestamps and now - timestamps[0] >= _RATE_LIMIT_WINDOW_SECONDS:
+            timestamps.popleft()
+        if len(timestamps) >= _RATE_LIMIT_MAX_REQUESTS:
+            retry_after = max(1, int(_RATE_LIMIT_WINDOW_SECONDS - (now - timestamps[0])))
+            raise HTTPException(
+                status_code=429,
+                detail="TITAN request limit reached. Please wait before sending another request.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        timestamps.append(now)
+    return user_id
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in settings.frontend_origin.split(",") if origin.strip()],
@@ -250,7 +337,7 @@ async def call_compatible(
 
 
 @app.post("/api/chat", response_model=ChatResponse)
-async def chat(payload: ChatRequest):
+async def chat(payload: ChatRequest, _user_id: str = Depends(enforce_user_rate_limit)):
     if payload.provider == "aether":
         raise HTTPException(
             status_code=503,
@@ -360,7 +447,10 @@ async def chat(payload: ChatRequest):
 
 
 @app.post("/api/memory/extract", response_model=MemoryExtractResponse)
-async def extract_memories(payload: MemoryExtractRequest):
+async def extract_memories(
+    payload: MemoryExtractRequest,
+    _user_id: str = Depends(enforce_user_rate_limit),
+):
     if not settings.gemini_api_key.strip():
         raise HTTPException(status_code=503, detail="Memory extraction requires the Gemini provider.")
     transcript = [

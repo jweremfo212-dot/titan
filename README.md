@@ -1,18 +1,37 @@
-# Titan
+# TITAN
 
-Titan is a personal AI assistant designed for research, reasoning, and tool-assisted workflows.
+TITAN is a personal AI workspace for research, reasoning, and exploration. It combines a Next.js chat interface with a FastAPI backend and Supabase-powered accounts, conversation history, and long-term memory.
+
+> **Project status:** Active development. TITAN is not a production-grade or security-certified service. Review the security notes before deploying an internet-facing instance.
+
+## Features
+
+- Multi-provider chat with Gemini, DeepSeek, and Qwen, including automatic provider routing.
+- Optional web search through Tavily with source links.
+- Supabase email/password authentication.
+- Cloud-synced conversation history and user-controlled long-term memory.
+- Browser-native voice input and spoken responses (availability and voice quality depend on the browser/device).
+- AETHER 0.2 research code included as an experimental model option. A trained checkpoint and dedicated inference runtime are not included, so AETHER is not currently usable for chat.
 
 ## Architecture
 
-- **Web:** Next.js, React, TypeScript
-- **API:** Python, FastAPI
-- **AI models:** Gemini, DeepSeek, and Qwen through a provider router with automatic failover
-- **Web search:** Tavily Search API (keyless mode for initial testing; optional API key)
-- **Configuration:** environment variables; secrets must never be committed
+- **Frontend:** Next.js 14, React 18, TypeScript
+- **Backend:** Python, FastAPI, HTTPX
+- **Authentication and data:** Supabase Auth and Postgres with row-level security
+- **Model providers:** Gemini, DeepSeek, Qwen
+- **Search:** Tavily
+- **Research model:** AETHER 0.2 (training/inference scripts; experimental)
 
-## Development
+## Local development
 
-### API
+### Requirements
+
+- Node.js 20 or later
+- Python 3.11 or later
+- A Supabase project
+- At least one supported model provider API key
+
+### 1. Configure the backend
 
 ```bash
 cd backend
@@ -20,10 +39,25 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
+```
+
+Set the following in `backend/.env`:
+
+- `SUPABASE_URL`: your Supabase project URL.
+- `SUPABASE_PUBLISHABLE_KEY`: your Supabase publishable key. The backend uses it only to ask Supabase Auth to validate the user's access token.
+- `GEMINI_API_KEY`: required for Gemini and automatic memory extraction.
+- Optional provider/search credentials: `DEEPSEEK_API_KEY`, `QWEN_API_KEY`, and `TAVILY_API_KEY`.
+- `FRONTEND_ORIGIN`: the exact frontend origin, such as `http://localhost:3000`.
+
+Run the API:
+
+```bash
 uvicorn app.main:app --reload --port 8000
 ```
 
-### Web
+### 2. Configure the frontend
+
+In a second terminal:
 
 ```bash
 cd frontend
@@ -32,16 +66,47 @@ cp .env.example .env.local
 npm run dev
 ```
 
-Open http://localhost:3000. The API runs at http://localhost:8000.
+Set these frontend variables in `frontend/.env.local`:
 
-## Environment
+- `NEXT_PUBLIC_SUPABASE_URL`: Supabase project URL.
+- `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`: Supabase publishable key. Publishable keys are designed for browser use; never put a Supabase secret/service-role key in a `NEXT_PUBLIC_*` variable.
+- `NEXT_PUBLIC_API_URL`: backend URL, such as `http://localhost:8000`.
 
-Set `GEMINI_API_KEY` in the backend environment. Optionally set `DEEPSEEK_API_KEY` and `QWEN_API_KEY` to enable additional providers. Configure `DEEPSEEK_MODEL`, `QWEN_MODEL`, and `QWEN_BASE_URL` if needed. Titan's Auto routing uses Gemini first, then falls back to DeepSeek and Qwen when configured. You can also select a provider manually in the chat interface. Set `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL`, `TAVILY_API_KEY`, and `FRONTEND_ORIGIN` as needed. Set `NEXT_PUBLIC_API_URL` in the frontend environment.
+Open http://localhost:3000.
 
-Get a Gemini API key from https://aistudio.google.com/api-keys. Keep it on the backend: never put it in a `NEXT_PUBLIC_*` variable, frontend code, or a Git commit.
+## Authentication and API security
 
-Titan initially uses Tavily's keyless search mode for testing, which is free but rate-limited. For more consistent usage, create a Tavily account and add its API key as the backend-only `TAVILY_API_KEY` environment variable. Tavily's current free Researcher plan includes 1,000 monthly credits and does not require a credit card. See https://docs.tavily.com/documentation/api-credits.
+The AI-consuming API routes require a valid Supabase user access token in the `Authorization: Bearer <access-token>` header. The backend validates the token with the Supabase Auth user endpoint. Requests without a valid signed-in session are rejected. A process-local guardrail limits each user to 30 AI API requests per minute; because this limiter is not shared between instances, configure a shared limiter such as Redis before horizontally scaling the backend.
 
-## Project status
+The health and AETHER status endpoints expose service/model status only and do not invoke paid model providers. CORS is configured separately and is not an authentication mechanism.
 
-The foundation includes multi-provider chat (Gemini, DeepSeek, and Qwen when API keys are configured), automatic provider failover, a web chat interface, a health endpoint, a server-time tool, and opt-in web search with linked sources. Persistent memory, file ingestion, authentication, and supervised multi-step workflows remain planned.
+Keep all model-provider credentials on the backend. Never commit real `.env` files, API keys, database passwords, Supabase secret/service-role keys, private keys, or user data. Rotate any credential that is accidentally exposed.
+
+## Data protection
+
+Conversation and memory records are stored in Supabase and are protected by row-level security policies scoped to the authenticated user. Review the SQL migrations in `supabase/migrations` before deploying to a new project. Do not disable RLS to work around access errors.
+
+## Tests
+
+Backend tests:
+
+```bash
+cd backend
+python -m pytest -q
+```
+
+Frontend type-check and production build:
+
+```bash
+cd frontend
+npx tsc --noEmit
+npm run build
+```
+
+## AETHER 0.2 research code
+
+See [model/AETHER_TITAN_EXPERIMENT.md](model/AETHER_TITAN_EXPERIMENT.md). AETHER requires a training corpus and a trained checkpoint. Do not treat the model selector as evidence that a trained assistant is available.
+
+## License
+
+TITAN is licensed under the MIT License. See [LICENSE](LICENSE) for the full license text.
