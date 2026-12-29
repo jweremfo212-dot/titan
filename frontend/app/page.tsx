@@ -165,10 +165,10 @@ export default function Home() {
     setListening(false);
     window.speechSynthesis.cancel();
     const cleanText = content
-      .replace(/\\x60{3}[\\s\\S]*?\\x60{3}/g, " Code block omitted. ")
-      .replace(/\\[([^\\]]+)\\]\\(([^)]+)\\)/g, "$1")
-      .replace(/https?:\\/\\/\\S+/g, " link ")
-      .replace(/^\\s{0,3}#{1,6}\\s/gm, "")
+      .replace(/\x60{3}[\s\S]*?\x60{3}/g, " Code block omitted. ")
+      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1")
+      .replace(/https?:\/\/\S+/g, " link ")
+      .replace(/^\s{0,3}#{1,6}\s/gm, "")
       .replace(/[>*_~]/g, "")
       .trim();
     const utterance = new SpeechSynthesisUtterance(cleanText);
