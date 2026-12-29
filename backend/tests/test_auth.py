@@ -121,3 +121,25 @@ def test_chat_rejects_a_token_supabase_does_not_accept(monkeypatch):
     )
 
     assert response.status_code == 401
+
+
+def test_user_rate_limit_returns_429_after_thirty_requests():
+    import asyncio
+
+    from fastapi import HTTPException
+
+    user_id = "rate-limit-test-user"
+    main._user_request_times.pop(user_id, None)
+
+    async def exercise_limit():
+        for _ in range(main._RATE_LIMIT_MAX_REQUESTS):
+            await main.enforce_user_rate_limit(user_id)
+        try:
+            await main.enforce_user_rate_limit(user_id)
+        except HTTPException as exc:
+            assert exc.status_code == 429
+            assert exc.headers["Retry-After"]
+        else:
+            raise AssertionError("Expected the per-user rate limit to reject request 31")
+
+    asyncio.run(exercise_limit())
