@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     qwen_model: str = "qwen3.8-flash"
     qwen_base_url: str = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
     tavily_api_key: str = ""
+    aether_checkpoint_path: str = ""
     frontend_origin: str = "http://localhost:3000"
 
 
@@ -45,7 +46,7 @@ class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=40)
     memories: list[str] = Field(default_factory=list, max_length=30)
     web_search: bool = False
-    provider: Literal["auto", "gemini", "deepseek", "qwen"] = "auto"
+    provider: Literal["auto", "gemini", "deepseek", "qwen", "aether"] = "auto"
 
 
 class MemoryExtractRequest(BaseModel):
@@ -85,6 +86,27 @@ async def health():
         "qwen": bool(settings.qwen_api_key.strip()),
     }
     return {"status": "ok", "service": "titan-api", "providers": configured}
+
+
+@app.get("/api/aether/status")
+async def aether_status():
+    from pathlib import Path
+
+    checkpoint_path = settings.aether_checkpoint_path.strip()
+    checkpoint_exists = bool(checkpoint_path and Path(checkpoint_path).is_file())
+    return {
+        "model": "AETHER 0.2",
+        "experimental": True,
+        "checkpoint_configured": bool(checkpoint_path),
+        "checkpoint_available": checkpoint_exists,
+        "inference_ready": False,
+        "status": "checkpoint_missing" if not checkpoint_exists else "inference_runtime_not_connected",
+        "message": (
+            "A checkpoint exists, but the dedicated AETHER inference runtime is not connected yet."
+            if checkpoint_exists else
+            "AETHER 0.2 source is installed. Train a checkpoint and connect a dedicated inference runtime before using it for chat."
+        ),
+    }
 
 
 @app.get("/api/tools/time")
@@ -229,6 +251,14 @@ async def call_compatible(
 
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat(payload: ChatRequest):
+    if payload.provider == "aether":
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "AETHER 0.2 is available as an experimental research option, but it has no trained "
+                "checkpoint and inference runtime connected yet. No other model was used as a fallback."
+            ),
+        )
     order = provider_order(payload.provider, payload.messages)
     contents = [{"role": item.role, "content": item.content} for item in payload.messages]
     system_text = (
