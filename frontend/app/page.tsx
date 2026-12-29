@@ -155,7 +155,8 @@ export default function Home() {
       }
       if (active) { setAuthLoading(false); setReady(true); }
     });
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "INITIAL_SESSION") return;
       const currentUser = session?.user || null;
       setUser(currentUser);
       if (currentUser) {
