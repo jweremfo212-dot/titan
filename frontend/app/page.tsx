@@ -80,6 +80,7 @@ export default function Home() {
   const [voiceInputAvailable, setVoiceInputAvailable] = useState(false);
   const [voiceOutputAvailable, setVoiceOutputAvailable] = useState(false);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const voiceBaseInputRef = useRef("");
   const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
 
   useEffect(() => {
@@ -112,19 +113,20 @@ export default function Home() {
     }
     window.speechSynthesis?.cancel();
     setSpeakingIndex(null);
+    voiceBaseInputRef.current = input.trim();
     const recognition = new Recognition();
     recognition.lang = navigator.language || "en-US";
     recognition.interimResults = true;
     recognition.continuous = false;
     recognition.onresult = (event) => {
       let transcript = "";
-      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+      for (let index = 0; index < event.results.length; index += 1) {
         transcript += event.results[index][0].transcript;
       }
-      if (transcript.trim()) setInput((current) => {
-        const prefix = current.trim();
-        return prefix ? prefix + " " + transcript.trim() : transcript.trim();
-      });
+      if (transcript.trim()) {
+        const prefix = voiceBaseInputRef.current;
+        setInput(prefix ? prefix + " " + transcript.trim() : transcript.trim());
+      }
     };
     recognition.onerror = (event) => {
       if (event.error !== "no-speech" && event.error !== "aborted") {
