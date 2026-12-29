@@ -1,6 +1,8 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
+import type { User } from "@supabase/supabase-js";
+import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 
 type Source = { title: string; url: string; domain?: string; published_date?: string };
 type Provider = "auto" | "gemini" | "deepseek" | "qwen";
@@ -17,6 +19,7 @@ type Conversation = { id: string; title: string; messages: Message[]; updatedAt:
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const STORAGE_KEY = "titan.workspace.v1";
+const supabase = isSupabaseConfigured ? createClient() : null;
 
 function newId() {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -50,8 +53,80 @@ export default function Home() {
   const [mobileNav, setMobileNav] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [ready, setReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authNotice, setAuthNotice] = useState("");
+
+  async function loadCloudConversations(userId: string) {
+    if (!supabase) return;
+    const { data, error: loadError } = await supabase
+      .from("conversations")
+      .select("id,title,messages,updated_at")
+      .eq("user_id", userId)
+      .order("updated_at", { ascending: false });
+    if (loadError) throw loadError;
+
+    let cloudItems = (data || []).map((item) => ({
+      id: item.id,
+      title: item.title,
+      messages: (item.messages || []) as Message[],
+      updatedAt: new Date(item.updated_at).getTime()
+    })) as Conversation[];
+
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) {
+      try {
+        const localItems = JSON.parse(saved) as Conversation[];
+        if (Array.isArray(localItems) && localItems.length) {
+          for (const item of localItems) {
+            const { error: insertError } = await supabase.from("conversations").insert({
+              user_id: userId,
+              title: item.title || "Imported conversation",
+              messages: item.messages || [],
+              updated_at: new Date(item.updatedAt || Date.now()).toISOString()
+            });
+            if (insertError) throw insertError;
+          }
+          localStorage.removeItem(STORAGE_KEY);
+          const { data: refreshed, error: refreshError } = await supabase
+            .from("conversations")
+            .select("id,title,messages,updated_at")
+            .eq("user_id", userId)
+            .order("updated_at", { ascending: false });
+          if (refreshError) throw refreshError;
+          cloudItems = (refreshed || []).map((item) => ({
+            id: item.id, title: item.title, messages: (item.messages || []) as Message[],
+            updatedAt: new Date(item.updated_at).getTime()
+          }));
+        }
+      } catch (err) {
+        console.error("Could not migrate local Titan conversations:", err);
+        setError("Some local conversations could not be moved to your account. Your local backup has been kept.");
+      }
+    }
+    setConversations(cloudItems);
+    setActiveId(cloudItems[0]?.id || "");
+    setMessages(cloudItems[0]?.messages || []);
+  }
+
+  async function persistConversation(item: Conversation, userId = user?.id) {
+    if (!supabase || !userId) return;
+    const { error: saveError } = await supabase.from("conversations").upsert({
+      id: item.id,
+      user_id: userId,
+      title: item.title,
+      messages: item.messages,
+      updated_at: new Date(item.updatedAt).toISOString()
+    }, { onConflict: "id" });
+    if (saveError) throw saveError;
+  }
 
   useEffect(() => {
+    let active = true;
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
@@ -59,27 +134,88 @@ export default function Home() {
         if (Array.isArray(parsed)) {
           const valid = parsed.filter((item) => item && typeof item.id === "string" && Array.isArray(item.messages));
           setConversations(valid);
-          if (valid[0]) {
-            setActiveId(valid[0].id);
-            setMessages(valid[0].messages);
-          }
+          if (valid[0]) { setActiveId(valid[0].id); setMessages(valid[0].messages); }
         }
       }
-    } catch {
-      localStorage.removeItem(STORAGE_KEY);
-    } finally {
+    } catch { localStorage.removeItem(STORAGE_KEY); }
+
+    if (!supabase) {
+      setAuthLoading(false);
       setReady(true);
+      return () => { active = false; };
     }
+
+    supabase.auth.getSession().then(async ({ data }) => {
+      if (!active) return;
+      const currentUser = data.session?.user || null;
+      setUser(currentUser);
+      if (currentUser) {
+        try { await loadCloudConversations(currentUser.id); }
+        catch (err) { setError(err instanceof Error ? err.message : "Could not load cloud conversations."); }
+      }
+      if (active) { setAuthLoading(false); setReady(true); }
+    });
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      const currentUser = session?.user || null;
+      setUser(currentUser);
+      if (currentUser) {
+        setTimeout(() => {
+          void loadCloudConversations(currentUser.id).catch((err) =>
+            setError(err instanceof Error ? err.message : "Could not load cloud conversations.")
+          );
+        }, 0);
+      } else {
+        setConversations([]);
+        setActiveId("");
+        setMessages([]);
+      }
+    });
+    return () => { active = false; listener.subscription.unsubscribe(); };
   }, []);
 
   useEffect(() => {
-    if (ready) localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations));
-  }, [conversations, ready]);
+    if (ready && !user) localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations));
+  }, [conversations, ready, user]);
+
+  async function handleAuth(event: FormEvent) {
+    event.preventDefault();
+    if (!supabase || authBusy) return;
+    setAuthBusy(true);
+    setAuthNotice("");
+    setError("");
+    try {
+      if (authMode === "signup") {
+        const { data, error: signUpError } = await supabase.auth.signUp({
+          email: authEmail.trim(), password: authPassword
+        });
+        if (signUpError) throw signUpError;
+        if (!data.session) {
+          setAuthNotice("Account created. Check your email for the confirmation link, then return here to sign in.");
+        } else {
+          setAuthNotice("Account created. Loading your TITAN workspace…");
+        }
+      } else {
+        const { error: signInError } = await supabase.auth.signInWithPassword({
+          email: authEmail.trim(), password: authPassword
+        });
+        if (signInError) throw signInError;
+      }
+    } catch (err) {
+      setAuthNotice(err instanceof Error ? err.message : "Authentication failed.");
+    } finally { setAuthBusy(false); }
+  }
+
+  async function signOut() {
+    if (!supabase) return;
+    const { error: signOutError } = await supabase.auth.signOut();
+    if (signOutError) setError(signOutError.message);
+  }
 
   function startConversation() {
     const id = newId();
     const item: Conversation = { id, title: "New conversation", messages: [], updatedAt: Date.now() };
     setConversations((current) => [item, ...current]);
+    if (user) void persistConversation(item).catch((err) => setError(err.message));
     setActiveId(id);
     setMessages([]);
     setError("");
@@ -96,11 +232,20 @@ export default function Home() {
 
   function renameConversation(item: Conversation) {
     const next = window.prompt("Rename conversation", item.title);
-    if (next?.trim()) setConversations((current) => current.map((entry) => entry.id === item.id ? { ...entry, title: next.trim().slice(0, 80) } : entry));
+    if (next?.trim()) {
+      const updated = { ...item, title: next.trim().slice(0, 80), updatedAt: Date.now() };
+      setConversations((current) => current.map((entry) => entry.id === item.id ? updated : entry));
+      if (user) void persistConversation(updated).catch((err) => setError(err.message));
+    }
   }
 
   function deleteConversation(item: Conversation) {
-    if (!window.confirm(`Delete “${item.title}” from this device?`)) return;
+    if (!window.confirm(`Delete “${item.title}” from your workspace?`)) return;
+    if (user && supabase) {
+      void supabase.from("conversations").delete().eq("id", item.id).then(({ error: deleteError }) => {
+        if (deleteError) setError(deleteError.message);
+      });
+    }
     const remaining = conversations.filter((entry) => entry.id !== item.id);
     setConversations(remaining);
     if (activeId === item.id) {
@@ -125,6 +270,7 @@ export default function Home() {
     setActiveId(id);
     setMessages(next);
     setConversations((current) => [conversation, ...current.filter((item) => item.id !== id)]);
+    if (user) void persistConversation(conversation).catch((err) => setError(err.message));
     setInput("");
     setError("");
     setBusy(true);
@@ -147,12 +293,11 @@ export default function Home() {
         model: data.model || ""
       }];
       setMessages(completed);
-      setConversations((current) => [{
-        id,
-        title: conversation.title,
-        messages: completed,
-        updatedAt: Date.now()
-      }, ...current.filter((item) => item.id !== id)]);
+      const finishedConversation = {
+        id, title: conversation.title, messages: completed, updatedAt: Date.now()
+      };
+      setConversations((current) => [finishedConversation, ...current.filter((item) => item.id !== id)]);
+      if (user) await persistConversation(finishedConversation);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
@@ -161,6 +306,36 @@ export default function Home() {
   }
 
   const sorted = useMemo(() => [...conversations].sort((a, b) => b.updatedAt - a.updatedAt), [conversations]);
+
+  if (authLoading) {
+    return <main className="auth-shell"><div className="auth-card"><TitanMark /><p>Preparing your private workspace…</p></div></main>;
+  }
+
+  if (!user) {
+    return (
+      <main className="auth-shell">
+        <div className="auth-card">
+          <div className="auth-brand"><TitanMark /><span>TITAN<span className="brand-period">.</span></span></div>
+          <span className="eyebrow">YOUR PERSONAL INTELLIGENCE WORKSPACE</span>
+          <h1>{authMode === "signin" ? "Welcome back." : "Create your account."}</h1>
+          <p className="auth-intro">Sign in to access your conversations securely across devices.</p>
+          {!isSupabaseConfigured ? (
+            <div className="auth-notice">Supabase is not configured in this deployment yet. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY to the frontend environment.</div>
+          ) : (
+            <form className="auth-form" onSubmit={handleAuth}>
+              <label>Email address<input type="email" autoComplete="email" required value={authEmail} onChange={(e) => setAuthEmail(e.target.value)} /></label>
+              <label>Password<input type="password" autoComplete={authMode === "signin" ? "current-password" : "new-password"} minLength={8} required value={authPassword} onChange={(e) => setAuthPassword(e.target.value)} /></label>
+              <button type="submit" disabled={authBusy}>{authBusy ? "Please wait…" : authMode === "signin" ? "Sign in" : "Create account"}</button>
+            </form>
+          )}
+          {authNotice && <p className="auth-notice" role="status">{authNotice}</p>}
+          <button className="auth-switch" onClick={() => { setAuthMode(authMode === "signin" ? "signup" : "signin"); setAuthNotice(""); }}>
+            {authMode === "signin" ? "New to TITAN? Create an account" : "Already have an account? Sign in"}
+          </button>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="app-shell">
@@ -189,7 +364,7 @@ export default function Home() {
           <button className={`memory-entry ${memoryOpen ? "active" : ""}`} onClick={() => { setMemoryOpen((v) => !v); setMobileNav(false); }}>
             <span className="memory-icon">✧</span><span><strong>Memory</strong><small>Personal knowledge</small></span><span className="entry-arrow">↗</span>
           </button>
-          <div className="local-status"><span className="pulse-dot" /> Saved on this device</div>
+          <div className="local-status"><span className="pulse-dot" /> Cloud-synced workspace</div><button className="signout-button" onClick={signOut}>Sign out</button>
         </div>
       </aside>
 
@@ -205,7 +380,7 @@ export default function Home() {
         {memoryOpen ? (
           <div className="memory-page">
             <div className="memory-hero"><div className="memory-hero-icon">✧</div><span className="eyebrow">TITAN PERSONAL CONTEXT</span><h2>Memory that makes<br /><em>every conversation matter.</em></h2><p>Give Titan durable context about your preferences, projects and goals, so you don't have to repeat yourself.</p></div>
-            <div className="memory-status-card"><div className="status-orbit">✧</div><div><strong>Cloud memory is not connected yet</strong><p>Your current workspace saves chat history locally on this device. Cross-device memory needs a connected Supabase project and secure sign-in.</p></div><span className="setup-label">SETUP REQUIRED</span></div>
+            <div className="memory-status-card"><div className="status-orbit">✧</div><div><strong>Persistent memory is the next layer</strong><p>Your account and conversation history now use Supabase. The memory store and retrieval system still need to be implemented.</p></div><span className="setup-label">IN DEVELOPMENT</span></div>
             <div className="memory-grid"><div><span className="memory-card-icon">⌁</span><strong>Remember useful facts</strong><p>Store durable preferences, goals and project decisions.</p></div><div><span className="memory-card-icon">◎</span><strong>Recall relevant context</strong><p>Bring useful memories into future conversations.</p></div><div><span className="memory-card-icon">◇</span><strong>You stay in control</strong><p>Review, edit or delete memories whenever you choose.</p></div></div>
             <button className="back-to-chat" onClick={() => setMemoryOpen(false)}>← Return to conversation</button>
           </div>
