@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 
 type Source = { title: string; url: string; domain?: string; published_date?: string };
 type Provider = "auto" | "gemini" | "deepseek" | "qwen";
@@ -13,24 +13,118 @@ type Message = {
   provider?: string;
   model?: string;
 };
+type Conversation = { id: string; title: string; messages: Message[]; updatedAt: number };
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const STORAGE_KEY = "titan.workspace.v1";
+
+function newId() {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+function titleFrom(text: string) {
+  const clean = text.replace(/\s+/g, " ").trim();
+  return clean.length > 38 ? `${clean.slice(0, 38)}…` : clean || "New conversation";
+}
+function TitanMark({ small = false }: { small?: boolean }) {
+  return (
+    <span className={`titan-mark ${small ? "small" : ""}`} aria-hidden="true">
+      <svg viewBox="0 0 48 48" fill="none">
+        <path d="M24 4.8 28.5 18l14 6-14 6L24 43.2 19.5 30l-14-6 14-6L24 4.8Z" />
+        <path d="m24 14.2 3.1 7.7 7.7 2.1-7.7 2.1-3.1 7.7-3.1-7.7-7.7-2.1 7.7-2.1 3.1-7.7Z" />
+      </svg>
+    </span>
+  );
+}
 
 export default function Home() {
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeId, setActiveId] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [webSearch, setWebSearch] = useState(false);
   const [provider, setProvider] = useState<Provider>("auto");
+  const [mobileNav, setMobileNav] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Conversation[];
+        if (Array.isArray(parsed)) {
+          const valid = parsed.filter((item) => item && typeof item.id === "string" && Array.isArray(item.messages));
+          setConversations(valid);
+          if (valid[0]) {
+            setActiveId(valid[0].id);
+            setMessages(valid[0].messages);
+          }
+        }
+      }
+    } catch {
+      localStorage.removeItem(STORAGE_KEY);
+    } finally {
+      setReady(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (ready) localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations));
+  }, [conversations, ready]);
+
+  function startConversation() {
+    const id = newId();
+    const item: Conversation = { id, title: "New conversation", messages: [], updatedAt: Date.now() };
+    setConversations((current) => [item, ...current]);
+    setActiveId(id);
+    setMessages([]);
+    setError("");
+    setMemoryOpen(false);
+    setMobileNav(false);
+  }
+
+  function openConversation(item: Conversation) {
+    setActiveId(item.id);
+    setMessages(item.messages);
+    setError("");
+    setMobileNav(false);
+  }
+
+  function renameConversation(item: Conversation) {
+    const next = window.prompt("Rename conversation", item.title);
+    if (next?.trim()) setConversations((current) => current.map((entry) => entry.id === item.id ? { ...entry, title: next.trim().slice(0, 80) } : entry));
+  }
+
+  function deleteConversation(item: Conversation) {
+    if (!window.confirm(`Delete “${item.title}” from this device?`)) return;
+    const remaining = conversations.filter((entry) => entry.id !== item.id);
+    setConversations(remaining);
+    if (activeId === item.id) {
+      setActiveId(remaining[0]?.id || "");
+      setMessages(remaining[0]?.messages || []);
+    }
+  }
 
   async function sendMessage(event: FormEvent) {
     event.preventDefault();
     const content = input.trim();
     if (!content || busy) return;
-
+    const id = activeId || newId();
     const next: Message[] = [...messages, { role: "user", content }];
+    const existing = conversations.find((item) => item.id === id);
+    const conversation: Conversation = {
+      id,
+      title: existing && existing.messages.length ? existing.title : titleFrom(content),
+      messages: next,
+      updatedAt: Date.now()
+    };
+    setActiveId(id);
     setMessages(next);
+    setConversations((current) => [conversation, ...current.filter((item) => item.id !== id)]);
     setInput("");
     setError("");
     setBusy(true);
@@ -43,18 +137,22 @@ export default function Home() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Titan could not respond.");
-      setMessages([
-        ...next,
-        {
-          role: "assistant",
-          content: data.reply,
-          sources: data.sources || [],
-          searchQueries: data.search_queries || [],
-          webSearchUsed: data.web_search_used || false,
-          provider: data.provider || "gemini",
-          model: data.model || ""
-        }
-      ]);
+      const completed: Message[] = [...next, {
+        role: "assistant",
+        content: data.reply,
+        sources: data.sources || [],
+        searchQueries: data.search_queries || [],
+        webSearchUsed: data.web_search_used || false,
+        provider: data.provider || "gemini",
+        model: data.model || ""
+      }];
+      setMessages(completed);
+      setConversations((current) => [{
+        id,
+        title: conversation.title,
+        messages: completed,
+        updatedAt: Date.now()
+      }, ...current.filter((item) => item.id !== id)]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
@@ -62,92 +160,102 @@ export default function Home() {
     }
   }
 
+  const sorted = useMemo(() => [...conversations].sort((a, b) => b.updatedAt - a.updatedAt), [conversations]);
+
   return (
-    <main className="shell">
-      <aside className="sidebar">
-        <div className="brand"><span className="brand-mark">T</span><span>TITAN</span></div>
-        <div className="side-label">WORKSPACE</div>
-        <button className="nav-item active">✦　 New conversation</button>
-        <div className="side-footer"><span className="status-dot" /> Titan workspace</div>
-      </aside>
-
-      <section className="main-panel">
-        <header className="topbar">
-          <div><span className="eyebrow">PERSONAL AI WORKSPACE</span><h1>Titan</h1></div>
-          <span className="version">FOUNDATION · v0.3</span>
-        </header>
-
-        <div className="conversation">
-          {messages.length === 0 ? (
-            <div className="welcome">
-              <div className="welcome-symbol">✦</div>
-              <p className="eyebrow">YOUR AI ASSISTANT</p>
-              <h2>Think bigger.<br /><span>Get things done.</span></h2>
-              <p className="welcome-copy">Ask a question, explore an idea, or start working through a problem with Titan.</p>
-              <div className="suggestions">
-                {["Explain a difficult concept from first principles", "Help me plan a research project", "Find the latest developments in AI"].map((item) => (
-                  <button key={item} onClick={() => setInput(item)}>{item}<span>↗</span></button>
-                ))}
+    <main className="app-shell">
+      <div className="ambient ambient-one" />
+      <div className="ambient ambient-two" />
+      <div className="grain" />
+      {mobileNav && <button className="mobile-scrim" aria-label="Close navigation" onClick={() => setMobileNav(false)} />}
+      <aside className={`sidebar ${mobileNav ? "sidebar-open" : ""}`}>
+        <div className="brand-lockup"><TitanMark /><span className="brand-word">TITAN<span className="brand-period">.</span></span></div>
+        <button className="new-chat" onClick={startConversation}><span>＋</span> New conversation</button>
+        <div className="sidebar-heading"><span>YOUR WORKSPACE</span><span className="history-count">{conversations.length}</span></div>
+        <div className="history-list">
+          {sorted.length ? sorted.map((item) => (
+            <div className={`history-row ${activeId === item.id ? "selected" : ""}`} key={item.id}>
+              <button className="history-open" onClick={() => openConversation(item)} title={item.title}>
+                <span className="history-glyph">◷</span><span>{item.title}</span>
+              </button>
+              <div className="history-actions">
+                <button aria-label="Rename conversation" title="Rename" onClick={() => renameConversation(item)}>···</button>
+                <button aria-label="Delete conversation" title="Delete" onClick={() => deleteConversation(item)}>×</button>
               </div>
             </div>
-          ) : (
-            <div className="messages">
-              {messages.map((message, index) => (
-                <article className={`message ${message.role}`} key={index}>
-                  <div className="avatar">{message.role === "assistant" ? "T" : "Y"}</div>
-                  <div className="message-body">
-                    <div className="message-role">{message.role === "assistant" ? `TITAN${message.provider ? ` · ${message.provider.toUpperCase()}${message.model ? ` / ${message.model}` : ""}` : ""}` : "YOU"}</div>
-                    <p>{message.content}</p>
-                    {message.webSearchUsed && (
-                      <div className="search-meta">
-                        <div className="search-heading">WEB SOURCES</div>
-                        {message.sources?.map((source, sourceIndex) => (
-                          <a className="source-link" href={source.url} target="_blank" rel="noreferrer" key={source.url}>
-                            <span className="source-number">{sourceIndex + 1}</span>
-                            <span><strong>{source.title}</strong>{source.domain && <small>{source.domain}{source.published_date ? ` · ${source.published_date}` : ""}</small>}</span>
-                            <span className="source-arrow">↗</span>
-                          </a>
-                        ))}
-                        {message.searchQueries && message.searchQueries.length > 0 && (
-                          <details className="search-queries">
-                            <summary>Searches used</summary>
-                            <ul>{message.searchQueries.map((query) => <li key={query}>{query}</li>)}</ul>
-                          </details>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </article>
-              ))}
-              {busy && <div className="thinking"><span /> Titan is thinking…</div>}
-            </div>
-          )}
-          {error && <div className="error" role="alert">{error}</div>}
+          )) : <p className="empty-history">Your conversations will appear here.</p>}
         </div>
+        <div className="sidebar-bottom">
+          <button className={`memory-entry ${memoryOpen ? "active" : ""}`} onClick={() => { setMemoryOpen((v) => !v); setMobileNav(false); }}>
+            <span className="memory-icon">✧</span><span><strong>Memory</strong><small>Personal knowledge</small></span><span className="entry-arrow">↗</span>
+          </button>
+          <div className="local-status"><span className="pulse-dot" /> Saved on this device</div>
+        </div>
+      </aside>
 
-        <form className="composer" onSubmit={sendMessage}>
-          <textarea value={input} onChange={(event) => setInput(event.target.value)} placeholder="Message Titan…" rows={2} disabled={busy} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void sendMessage(event as unknown as FormEvent); } }} />
-          <div className="composer-bottom">
-            <label className="provider-picker">
-              <span>Model</span>
-              <select value={provider} onChange={(event) => setProvider(event.target.value as Provider)} disabled={busy}>
-                <option value="auto">Auto routing</option>
-                <option value="gemini">Gemini</option>
-                <option value="deepseek">DeepSeek</option>
-                <option value="qwen">Qwen</option>
-              </select>
-            </label>
-            <label className={`search-toggle ${webSearch ? "enabled" : ""}`}>
-              <input type="checkbox" checked={webSearch} onChange={(event) => setWebSearch(event.target.checked)} disabled={busy} />
-              <span>⌕</span> Search the web
-            </label>
-            <div className="composer-actions">
-              <span>Enter to send · Shift + Enter for a new line</span>
-              <button type="submit" disabled={!input.trim() || busy}>{busy ? "…" : "Send"}　↑</button>
-            </div>
+      <section className="main-area">
+        <header className="topbar">
+          <div className="topbar-left">
+            <button className="mobile-menu" onClick={() => setMobileNav(true)} aria-label="Open navigation">☰</button>
+            <div><span className="eyebrow">PERSONAL INTELLIGENCE WORKSPACE</span><h1>{memoryOpen ? "Memory" : "Titan"}</h1></div>
           </div>
-        </form>
-        <footer className="disclaimer">Titan can make mistakes. Verify important information.</footer>
+          <div className="topbar-right"><span className="secure-pill"><span /> PRIVATE WORKSPACE</span><button className="top-new" onClick={startConversation}>＋ <span>New chat</span></button></div>
+        </header>
+
+        {memoryOpen ? (
+          <div className="memory-page">
+            <div className="memory-hero"><div className="memory-hero-icon">✧</div><span className="eyebrow">TITAN PERSONAL CONTEXT</span><h2>Memory that makes<br /><em>every conversation matter.</em></h2><p>Give Titan durable context about your preferences, projects and goals, so you don't have to repeat yourself.</p></div>
+            <div className="memory-status-card"><div className="status-orbit">✧</div><div><strong>Cloud memory is not connected yet</strong><p>Your current workspace saves chat history locally on this device. Cross-device memory needs a connected Supabase project and secure sign-in.</p></div><span className="setup-label">SETUP REQUIRED</span></div>
+            <div className="memory-grid"><div><span className="memory-card-icon">⌁</span><strong>Remember useful facts</strong><p>Store durable preferences, goals and project decisions.</p></div><div><span className="memory-card-icon">◎</span><strong>Recall relevant context</strong><p>Bring useful memories into future conversations.</p></div><div><span className="memory-card-icon">◇</span><strong>You stay in control</strong><p>Review, edit or delete memories whenever you choose.</p></div></div>
+            <button className="back-to-chat" onClick={() => setMemoryOpen(false)}>← Return to conversation</button>
+          </div>
+        ) : (
+          <>
+            <div className={`conversation ${messages.length ? "has-messages" : ""}`}>
+              {messages.length === 0 ? (
+                <div className="welcome">
+                  <div className="hero-emblem"><div className="emblem-ring" /><TitanMark /></div>
+                  <p className="eyebrow welcome-kicker">A CLEARER WAY TO THINK</p>
+                  <h2>Make room for<br /><em>big ideas.</em></h2>
+                  <p className="welcome-copy">Research, reason, create and explore. Your ideas deserve an intelligent workspace.</p>
+                  <div className="suggestions">
+                    {[
+                      ["⌘", "Explain a difficult concept from first principles"],
+                      ["⌬", "Help me plan a research project"],
+                      ["↗", "Explore the latest developments in AI"]
+                    ].map(([icon, item]) => <button key={item} onClick={() => setInput(item)}><span className="suggestion-icon">{icon}</span><span>{item}</span><span className="suggestion-arrow">↗</span></button>)}
+                  </div>
+                </div>
+              ) : (
+                <div className="messages">
+                  {messages.map((message, index) => (
+                    <article className={`message ${message.role}`} key={index}>
+                      <div className={`avatar ${message.role === "assistant" ? "titan-avatar" : ""}`}>{message.role === "assistant" ? <TitanMark small /> : "Y"}</div>
+                      <div className="message-body">
+                        <div className="message-heading"><span className="message-role">{message.role === "assistant" ? "TITAN" : "YOU"}</span>{message.role === "assistant" && message.provider && <span className="model-tag">{message.provider}{message.model ? ` · ${message.model}` : ""}</span>}</div>
+                        <p>{message.content}</p>
+                        {message.webSearchUsed && <div className="search-meta"><div className="search-heading">SOURCES & REFERENCES</div>{message.sources?.map((source, sourceIndex) => <a className="source-link" href={source.url} target="_blank" rel="noreferrer" key={source.url}><span className="source-number">{sourceIndex + 1}</span><span><strong>{source.title}</strong>{source.domain && <small>{source.domain}{source.published_date ? ` · ${source.published_date}` : ""}</small>}</span><span className="source-arrow">↗</span></a>)}{message.searchQueries?.length ? <details className="search-queries"><summary>Searches used</summary><ul>{message.searchQueries.map((query) => <li key={query}>{query}</li>)}</ul></details> : null}</div>}
+                      </div>
+                    </article>
+                  ))}
+                  {busy && <div className="thinking"><span className="thinking-orb" /> Titan is thinking through this…</div>}
+                </div>
+              )}
+            </div>
+            {error && <div className="error" role="alert">{error}</div>}
+            <form className="composer" onSubmit={sendMessage}>
+              <textarea value={input} onChange={(event) => setInput(event.target.value)} placeholder="Ask Titan anything…" rows={2} disabled={busy} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void sendMessage(event as unknown as FormEvent); } }} />
+              <div className="composer-bottom">
+                <div className="composer-tools">
+                  <label className="provider-picker"><span>MODEL</span><select value={provider} onChange={(event) => setProvider(event.target.value as Provider)} disabled={busy}><option value="auto">Auto routing</option><option value="gemini">Gemini</option><option value="deepseek">DeepSeek</option><option value="qwen">Qwen</option></select></label>
+                  <label className={`search-toggle ${webSearch ? "enabled" : ""}`}><input type="checkbox" checked={webSearch} onChange={(event) => setWebSearch(event.target.checked)} disabled={busy} /><span>⌕</span> Web search</label>
+                </div>
+                <div className="composer-actions"><span>↵ Send · ⇧↵ New line</span><button type="submit" disabled={!input.trim() || busy}>{busy ? <span className="button-spinner" /> : <>Send <span>↑</span></>}</button></div>
+              </div>
+            </form>
+            <footer className="disclaimer">Titan can make mistakes. Verify important information.</footer>
+          </>
+        )}
       </section>
     </main>
   );
