@@ -10,7 +10,7 @@ services:
       - key: GEMINI_API_KEY
         sync: false
       - key: FRONTEND_ORIGIN
-        value: https://titan-f12x-phed2l9hl-jj1-1d75.vercel.app
+        value: https://titan-f12x-git-feature-persistent-memory-chat-history-jj1-1d75.vercel.app
       - key: GEMINI_MODEL
         value: gemini-3.8-flash
       - key: GEMINI_FALLBACK_MODEL
