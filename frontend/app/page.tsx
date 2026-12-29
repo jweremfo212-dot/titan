@@ -16,6 +16,7 @@ type Message = {
   model?: string;
 };
 type Conversation = { id: string; title: string; messages: Message[]; updatedAt: number };
+type Memory = { id: string; content: string; category: "preference" | "goal" | "project" | "fact" | "general"; updated_at: string };
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const STORAGE_KEY = "titan.workspace.v1";
@@ -55,6 +56,8 @@ export default function Home() {
   const [provider, setProvider] = useState<Provider>("auto");
   const [mobileNav, setMobileNav] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [memoryItems, setMemoryItems] = useState<Memory[]>([]);
+  const [memoryLoading, setMemoryLoading] = useState(false);
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -117,6 +120,48 @@ export default function Home() {
     setMessages(cloudItems[0]?.messages || []);
   }
 
+  async function loadMemories(userId: string) {
+    if (!supabase) return;
+    setMemoryLoading(true);
+    const { data, error: memoryError } = await supabase
+      .from("memories")
+      .select("id,content,category,updated_at")
+      .eq("user_id", userId)
+      .order("updated_at", { ascending: false });
+    setMemoryLoading(false);
+    if (memoryError) throw memoryError;
+    setMemoryItems((data || []) as Memory[]);
+  }
+
+  async function extractAndSaveMemories(items: Message[], conversationId: string, userId: string) {
+    if (!supabase || items.length < 2) return;
+    const response = await fetch(`${API_URL}/api/memory/extract`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: items.slice(-12) })
+    });
+    if (!response.ok) throw new Error("TITAN could not extract memories from this conversation.");
+    const data = await response.json() as { memories?: Array<{ content: string; category: Memory["category"] }> };
+    const candidates = (data.memories || []).filter((item) => item.content?.trim());
+    if (!candidates.length) return;
+    const { data: existing, error: readError } = await supabase
+      .from("memories").select("content").eq("user_id", userId);
+    if (readError) throw readError;
+    const known = new Set((existing || []).map((item) => item.content.trim().toLowerCase()));
+    const fresh = candidates.filter((item) => !known.has(item.content.trim().toLowerCase()));
+    if (!fresh.length) return;
+    const { error: insertError } = await supabase.from("memories").insert(
+      fresh.slice(0, 5).map((item) => ({
+        user_id: userId,
+        content: item.content.trim().slice(0, 1000),
+        category: item.category || "general",
+        source_conversation_id: conversationId
+      }))
+    );
+    if (insertError) throw insertError;
+    await loadMemories(userId);
+  }
+
   async function persistConversation(item: Conversation, userId = user?.id) {
     if (!supabase || !userId) return;
     const { error: saveError } = await supabase.from("conversations").upsert({
@@ -154,8 +199,10 @@ export default function Home() {
       const currentUser = data.session?.user || null;
       setUser(currentUser);
       if (currentUser) {
-        try { await loadCloudConversations(currentUser.id); }
-        catch (err) { setError(err instanceof Error ? err.message : "Could not load cloud conversations."); }
+        try {
+          await loadCloudConversations(currentUser.id);
+          await loadMemories(currentUser.id);
+        } catch (err) { setError(err instanceof Error ? err.message : "Could not load your TITAN workspace."); }
       }
       if (active) { setAuthLoading(false); setReady(true); }
     });
@@ -165,14 +212,15 @@ export default function Home() {
       setUser(currentUser);
       if (currentUser) {
         setTimeout(() => {
-          void loadCloudConversations(currentUser.id).catch((err) =>
-            setError(err instanceof Error ? err.message : "Could not load cloud conversations.")
+          void Promise.all([loadCloudConversations(currentUser.id), loadMemories(currentUser.id)]).catch((err) =>
+            setError(err instanceof Error ? err.message : "Could not load your TITAN workspace.")
           );
         }, 0);
       } else {
         setConversations([]);
         setActiveId("");
         setMessages([]);
+        setMemoryItems([]);
       }
     });
     return () => { active = false; listener.subscription.unsubscribe(); };
@@ -284,7 +332,7 @@ export default function Home() {
       const response = await fetch(`${API_URL}/api/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: next, web_search: webSearch, provider })
+        body: JSON.stringify({ messages: next, memories: memoryItems.map((item) => item.content), web_search: webSearch, provider })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || "Titan could not respond.");
@@ -302,7 +350,11 @@ export default function Home() {
         id, title: conversation.title, messages: completed, updatedAt: Date.now()
       };
       setConversations((current) => [finishedConversation, ...current.filter((item) => item.id !== id)]);
-      if (user) await persistConversation(finishedConversation);
+      if (user) {
+        await persistConversation(finishedConversation);
+        try { await extractAndSaveMemories(completed, id, user.id); }
+        catch (memoryError) { console.error("Memory extraction failed:", memoryError); }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
     } finally {
@@ -384,9 +436,26 @@ export default function Home() {
 
         {memoryOpen ? (
           <div className="memory-page">
-            <div className="memory-hero"><div className="memory-hero-icon">✧</div><span className="eyebrow">TITAN PERSONAL CONTEXT</span><h2>Memory that makes<br /><em>every conversation matter.</em></h2><p>Give Titan durable context about your preferences, projects and goals, so you don't have to repeat yourself.</p></div>
-            <div className="memory-status-card"><div className="status-orbit">✧</div><div><strong>Persistent memory is the next layer</strong><p>Your account and conversation history now use Supabase. The memory store and retrieval system still need to be implemented.</p></div><span className="setup-label">IN DEVELOPMENT</span></div>
-            <div className="memory-grid"><div><span className="memory-card-icon">⌁</span><strong>Remember useful facts</strong><p>Store durable preferences, goals and project decisions.</p></div><div><span className="memory-card-icon">◎</span><strong>Recall relevant context</strong><p>Bring useful memories into future conversations.</p></div><div><span className="memory-card-icon">◇</span><strong>You stay in control</strong><p>Review, edit or delete memories whenever you choose.</p></div></div>
+            <div className="memory-hero"><div className="memory-hero-icon">✧</div><span className="eyebrow">TITAN PERSONAL CONTEXT</span><h2>Your memory.<br /><em>Your control.</em></h2><p>TITAN extracts useful, durable context from your conversations and recalls it when it may help answer a future question.</p></div>
+            <div className="memory-status-card"><div className="status-orbit">✧</div><div><strong>{memoryItems.length} saved {memoryItems.length === 1 ? "memory" : "memories"}</strong><p>Memories are private to your account. You can edit or remove any item below.</p></div><span className="setup-label">{memoryLoading ? "SYNCING" : "CLOUD SYNCED"}</span></div>
+            <div className="memory-list">
+              {memoryItems.length ? memoryItems.map((item) => (
+                <article className="memory-item" key={item.id}>
+                  <div className="memory-item-top"><span className="memory-category">{item.category}</span><span className="memory-item-actions"><button onClick={() => {
+                    const next = window.prompt("Edit saved memory", item.content);
+                    if (next?.trim() && supabase) void supabase.from("memories").update({ content: next.trim().slice(0, 1000), updated_at: new Date().toISOString() }).eq("id", item.id).then(({ error: updateError }) => {
+                      if (updateError) setError(updateError.message); else if (user) void loadMemories(user.id);
+                    });
+                  }}>Edit</button><button onClick={() => {
+                    if (window.confirm("Delete this saved memory?") && supabase) void supabase.from("memories").delete().eq("id", item.id).then(({ error: deleteError }) => {
+                      if (deleteError) setError(deleteError.message); else setMemoryItems((current) => current.filter((memory) => memory.id !== item.id));
+                    });
+                  }}>Delete</button></span></div>
+                  <p>{item.content}</p>
+                </article>
+              )) : <div className="memory-empty">{memoryLoading ? "Loading your memories…" : "No memories saved yet. Continue chatting with TITAN; it will identify useful long-term context automatically."}</div>}
+            </div>
+            <div className="memory-grid"><div><span className="memory-card-icon">⌁</span><strong>Automatic extraction</strong><p>Durable preferences, goals and project context can be saved after conversations.</p></div><div><span className="memory-card-icon">◎</span><strong>Contextual recall</strong><p>Saved memories are supplied to TITAN as context for future replies.</p></div><div><span className="memory-card-icon">◇</span><strong>You stay in control</strong><p>Review, edit or delete memories whenever you choose.</p></div></div>
             <button className="back-to-chat" onClick={() => setMemoryOpen(false)}>← Return to conversation</button>
           </div>
         ) : (
