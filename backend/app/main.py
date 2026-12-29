@@ -86,7 +86,6 @@ async def require_authenticated_user(
     return user_id
 
 
-app.add_middleware(CORSMiddleware,
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in settings.frontend_origin.split(",") if origin.strip()],
