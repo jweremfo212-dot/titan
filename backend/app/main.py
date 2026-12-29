@@ -1,5 +1,7 @@
 import asyncio
 import random
+import time
+from collections import deque
 from datetime import datetime, timezone
 from typing import Literal
 from urllib.parse import urlparse
@@ -83,6 +85,33 @@ async def require_authenticated_user(
         user_id = None
     if not isinstance(user_id, str) or not user_id:
         raise HTTPException(status_code=401, detail="The session did not identify a valid user.")
+    return user_id
+
+
+# Process-local guardrail. Use a shared limiter (for example Redis) before
+# scaling the API to multiple instances.
+_RATE_LIMIT_WINDOW_SECONDS = 60
+_RATE_LIMIT_MAX_REQUESTS = 30
+_user_request_times: dict[str, deque[float]] = {}
+_user_request_lock = asyncio.Lock()
+
+
+async def enforce_user_rate_limit(
+    user_id: str = Depends(require_authenticated_user),
+) -> str:
+    now = time.monotonic()
+    async with _user_request_lock:
+        timestamps = _user_request_times.setdefault(user_id, deque())
+        while timestamps and now - timestamps[0] >= _RATE_LIMIT_WINDOW_SECONDS:
+            timestamps.popleft()
+        if len(timestamps) >= _RATE_LIMIT_MAX_REQUESTS:
+            retry_after = max(1, int(_RATE_LIMIT_WINDOW_SECONDS - (now - timestamps[0])))
+            raise HTTPException(
+                status_code=429,
+                detail="TITAN request limit reached. Please wait before sending another request.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        timestamps.append(now)
     return user_id
 
 
@@ -308,7 +337,7 @@ async def call_compatible(
 
 
 @app.post("/api/chat", response_model=ChatResponse)
-async def chat(payload: ChatRequest, _user_id: str = Depends(require_authenticated_user)):
+async def chat(payload: ChatRequest, _user_id: str = Depends(enforce_user_rate_limit)):
     if payload.provider == "aether":
         raise HTTPException(
             status_code=503,
