@@ -449,7 +449,7 @@ async def chat(payload: ChatRequest, _user_id: str = Depends(enforce_user_rate_l
 @app.post("/api/memory/extract", response_model=MemoryExtractResponse)
 async def extract_memories(
     payload: MemoryExtractRequest,
-    _user_id: str = Depends(require_authenticated_user),
+    _user_id: str = Depends(enforce_user_rate_limit),
 ):
     if not settings.gemini_api_key.strip():
         raise HTTPException(status_code=503, detail="Memory extraction requires the Gemini provider.")
