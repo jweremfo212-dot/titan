@@ -92,7 +92,7 @@ Backend tests:
 
 ```bash
 cd backend
-pytest -q
+python -m pytest -q
 ```
 
 Frontend type-check and production build:
