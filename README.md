@@ -109,4 +109,4 @@ See [model/AETHER_TITAN_EXPERIMENT.md](model/AETHER_TITAN_EXPERIMENT.md). AETHER
 
 ## License
 
-No license has been selected yet. Until a license is added, the default copyright rules apply and others do not automatically receive permission to reuse, modify, or redistribute this code.
+TITAN is licensed under the MIT License. See [LICENSE](LICENSE) for the full license text.
