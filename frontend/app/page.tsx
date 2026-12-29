@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import type { User } from "@supabase/supabase-js";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 
@@ -17,6 +17,15 @@ type Message = {
 };
 type Conversation = { id: string; title: string; messages: Message[]; updatedAt: number };
 type Memory = { id: string; content: string; category: "preference" | "goal" | "project" | "fact" | "general"; updated_at: string };
+type SpeechRecognitionResultLike = { 0: { transcript: string }; isFinal: boolean };
+type SpeechRecognitionLike = {
+  lang: string; interimResults: boolean; continuous: boolean;
+  onresult: ((event: { resultIndex: number; results: ArrayLike<SpeechRecognitionResultLike> }) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void; stop: () => void;
+};
+type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const STORAGE_KEY = "titan.workspace.v1";
@@ -66,6 +75,116 @@ export default function Home() {
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
   const [authNotice, setAuthNotice] = useState("");
+  const [listening, setListening] = useState(false);
+  const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
+  const [voiceInputAvailable, setVoiceInputAvailable] = useState(false);
+  const [voiceOutputAvailable, setVoiceOutputAvailable] = useState(false);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+
+  useEffect(() => {
+    const browser = window as Window & {
+      SpeechRecognition?: SpeechRecognitionConstructor;
+      webkitSpeechRecognition?: SpeechRecognitionConstructor;
+    };
+    setVoiceInputAvailable(Boolean(browser.SpeechRecognition || browser.webkitSpeechRecognition));
+    setVoiceOutputAvailable("speechSynthesis" in window && "SpeechSynthesisUtterance" in window);
+    return () => {
+      recognitionRef.current?.stop();
+      window.speechSynthesis?.cancel();
+    };
+  }, []);
+
+  function toggleVoiceInput() {
+    if (listening) {
+      recognitionRef.current?.stop();
+      setListening(false);
+      return;
+    }
+    const browser = window as Window & {
+      SpeechRecognition?: SpeechRecognitionConstructor;
+      webkitSpeechRecognition?: SpeechRecognitionConstructor;
+    };
+    const Recognition = browser.SpeechRecognition || browser.webkitSpeechRecognition;
+    if (!Recognition) {
+      setError("Voice input is not supported by this browser. Try the latest Google Chrome.");
+      return;
+    }
+    window.speechSynthesis?.cancel();
+    setSpeakingIndex(null);
+    const recognition = new Recognition();
+    recognition.lang = navigator.language || "en-US";
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    recognition.onresult = (event) => {
+      let transcript = "";
+      for (let index = event.resultIndex; index < event.results.length; index += 1) {
+        transcript += event.results[index][0].transcript;
+      }
+      if (transcript.trim()) setInput((current) => {
+        const prefix = current.trim();
+        return prefix ? prefix + " " + transcript.trim() : transcript.trim();
+      });
+    };
+    recognition.onerror = (event) => {
+      if (event.error !== "no-speech" && event.error !== "aborted") {
+        setError(event.error === "not-allowed"
+          ? "Microphone access is blocked. Allow microphone permission in your browser settings."
+          : "Voice input stopped: " + event.error + ".");
+      }
+    };
+    recognition.onend = () => {
+      setListening(false);
+      recognitionRef.current = null;
+    };
+    recognitionRef.current = recognition;
+    setError("");
+    setListening(true);
+    try { recognition.start(); }
+    catch {
+      setListening(false);
+      recognitionRef.current = null;
+      setError("Could not start the microphone. Please try again.");
+    }
+  }
+
+  function speakMessage(content: string, index: number) {
+    if (!("speechSynthesis" in window)) {
+      setError("Spoken responses are not supported by this browser.");
+      return;
+    }
+    if (speakingIndex === index) {
+      window.speechSynthesis.cancel();
+      setSpeakingIndex(null);
+      utteranceRef.current = null;
+      return;
+    }
+    recognitionRef.current?.stop();
+    setListening(false);
+    window.speechSynthesis.cancel();
+    const cleanText = content
+      .replace(/\\x60{3}[\\s\\S]*?\\x60{3}/g, " Code block omitted. ")
+      .replace(/\\[([^\\]]+)\\]\\(([^)]+)\\)/g, "$1")
+      .replace(/https?:\\/\\/\\S+/g, " link ")
+      .replace(/^\\s{0,3}#{1,6}\\s/gm, "")
+      .replace(/[>*_~]/g, "")
+      .trim();
+    const utterance = new SpeechSynthesisUtterance(cleanText);
+    utterance.lang = "en-US";
+    utterance.rate = 1.02;
+    utterance.pitch = 1;
+    const voices = window.speechSynthesis.getVoices();
+    const englishVoices = voices.filter((voice) => voice.lang.toLowerCase().startsWith("en"));
+    const preferredVoice = englishVoices.find((voice) => /natural|enhanced|neural|google|microsoft/i.test(voice.name))
+      || englishVoices.find((voice) => voice.lang.toLowerCase() === "en-us")
+      || englishVoices[0];
+    if (preferredVoice) utterance.voice = preferredVoice;
+    utterance.onend = () => { setSpeakingIndex(null); utteranceRef.current = null; };
+    utterance.onerror = () => { setSpeakingIndex(null); utteranceRef.current = null; };
+    utteranceRef.current = utterance;
+    setSpeakingIndex(index);
+    window.speechSynthesis.speak(utterance);
+  }
 
   async function loadCloudConversations(userId: string) {
     if (!supabase) return;
@@ -501,7 +620,7 @@ export default function Home() {
                     <article className={`message ${message.role}`} key={index}>
                       <div className={`avatar ${message.role === "assistant" ? "titan-avatar" : ""}`}>{message.role === "assistant" ? <TitanMark small /> : "Y"}</div>
                       <div className="message-body">
-                        <div className="message-heading"><span className="message-role">{message.role === "assistant" ? "TITAN" : "YOU"}</span>{message.role === "assistant" && message.provider && <span className="model-tag">{message.provider}{message.model ? ` · ${message.model}` : ""}</span>}</div>
+                        <div className="message-heading"><span className="message-role">{message.role === "assistant" ? "TITAN" : "YOU"}</span>{message.role === "assistant" && message.provider && <span className="model-tag">{message.provider}{message.model ? \` · \${message.model}\` : ""}</span>}{message.role === "assistant" && voiceOutputAvailable && <button className={\`message-voice-button \${speakingIndex === index ? "active" : ""}\`} type="button" onClick={() => speakMessage(message.content, index)} aria-label={speakingIndex === index ? "Stop spoken response" : "Read response aloud"} title={speakingIndex === index ? "Stop" : "Read aloud"}>{speakingIndex === index ? "Ⅱ Stop" : "▶ Listen"}</button>}</div>
                         <p>{message.content}</p>
                         {message.webSearchUsed && <div className="search-meta"><div className="search-heading">SOURCES & REFERENCES</div>{message.sources?.map((source, sourceIndex) => <a className="source-link" href={source.url} target="_blank" rel="noreferrer" key={source.url}><span className="source-number">{sourceIndex + 1}</span><span><strong>{source.title}</strong>{source.domain && <small>{source.domain}{source.published_date ? ` · ${source.published_date}` : ""}</small>}</span><span className="source-arrow">↗</span></a>)}{message.searchQueries?.length ? <details className="search-queries"><summary>Searches used</summary><ul>{message.searchQueries.map((query) => <li key={query}>{query}</li>)}</ul></details> : null}</div>}
                       </div>
@@ -519,7 +638,7 @@ export default function Home() {
                   <label className="provider-picker"><span>MODEL</span><select value={provider} onChange={(event) => setProvider(event.target.value as Provider)} disabled={busy}><option value="auto">Auto routing</option><option value="gemini">Gemini</option><option value="deepseek">DeepSeek</option><option value="qwen">Qwen</option></select></label>
                   <label className={`search-toggle ${webSearch ? "enabled" : ""}`}><input type="checkbox" checked={webSearch} onChange={(event) => setWebSearch(event.target.checked)} disabled={busy} /><span>⌕</span> Web search</label>
                 </div>
-                <div className="composer-actions"><span>↵ Send · ⇧↵ New line</span><button type="submit" disabled={!input.trim() || busy}>{busy ? <span className="button-spinner" /> : <>Send <span>↑</span></>}</button></div>
+                <div className="composer-actions"><span>↵ Send · ⇧↵ New line</span>{voiceInputAvailable && <button className={\`voice-input-button \${listening ? "listening" : ""}\`} type="button" onClick={toggleVoiceInput} disabled={busy} aria-label={listening ? "Stop voice input" : "Start voice input"} title={listening ? "Stop listening" : "Speak to TITAN"}>{listening ? "■" : "🎙"}</button>}<button type="submit" disabled={!input.trim() || busy}>{busy ? <span className="button-spinner" /> : <>Send <span>↑</span></>}</button></div>
               </div>
             </form>
             <footer className="disclaimer">Titan can make mistakes. Verify important information.</footer>
