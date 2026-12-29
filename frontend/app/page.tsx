@@ -5,7 +5,7 @@ import type { User } from "@supabase/supabase-js";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 
 type Source = { title: string; url: string; domain?: string; published_date?: string };
-type Provider = "auto" | "gemini" | "deepseek" | "qwen";
+type Provider = "auto" | "gemini" | "deepseek" | "qwen" | "aether";
 type Message = {
   role: "user" | "assistant";
   content: string;
@@ -637,7 +637,7 @@ export default function Home() {
               <textarea value={input} onChange={(event) => setInput(event.target.value)} placeholder="Ask Titan anything…" rows={2} disabled={busy} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void sendMessage(event as unknown as FormEvent); } }} />
               <div className="composer-bottom">
                 <div className="composer-tools">
-                  <label className="provider-picker"><span>MODEL</span><select value={provider} onChange={(event) => setProvider(event.target.value as Provider)} disabled={busy}><option value="auto">Auto routing</option><option value="gemini">Gemini</option><option value="deepseek">DeepSeek</option><option value="qwen">Qwen</option></select></label>
+                  <label className="provider-picker"><span>MODEL</span><select value={provider} onChange={(event) => setProvider(event.target.value as Provider)} disabled={busy}><option value="auto">Auto routing</option><option value="gemini">Gemini</option><option value="deepseek">DeepSeek</option><option value="qwen">Qwen</option><option value="aether">AETHER 0.2 · Experimental</option></select></label>
                   <label className={`search-toggle ${webSearch ? "enabled" : ""}`}><input type="checkbox" checked={webSearch} onChange={(event) => setWebSearch(event.target.checked)} disabled={busy} /><span>⌕</span> Web search</label>
                 </div>
                 <div className="composer-actions"><span>↵ Send · ⇧↵ New line</span>{voiceInputAvailable && <button className={`voice-input-button ${listening ? "listening" : ""}`} type="button" onClick={toggleVoiceInput} disabled={busy} aria-label={listening ? "Stop voice input" : "Start voice input"} title={listening ? "Stop listening" : "Speak to TITAN"}>{listening ? "■" : "🎙"}</button>}<button type="submit" disabled={!input.trim() || busy}>{busy ? <span className="button-spinner" /> : <>Send <span>↑</span></>}</button></div>
