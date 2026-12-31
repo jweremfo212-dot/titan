@@ -6,7 +6,7 @@ from typing import Literal
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -102,7 +102,7 @@ async def health():
 
 
 @app.post("/api/internal/fintrax/news-brief")
-async def fintrax_news_brief(payload: FintraxNewsBriefRequest, x_titan_service_token: str = ""):
+async def fintrax_news_brief(payload: FintraxNewsBriefRequest, x_titan_service_token: str = Header(default="")):
     expected = settings.fintrax_service_token.strip()
     supplied = x_titan_service_token.strip()
     if not expected or not supplied or not hmac.compare_digest(supplied, expected):
