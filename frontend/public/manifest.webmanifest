@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "TITAN — Personal Intelligence Workspace",
+  "short_name": "TITAN",
+  "description": "A personal AI assistant for research, reasoning and creative work.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#080b12",
+  "theme_color": "#080b12",
+  "icons": [
+    {
+      "src": "/titan-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
